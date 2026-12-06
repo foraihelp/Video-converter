@@ -265,16 +265,33 @@ export interface StartJobRequest {
   trim?: TrimRange
 }
 
-export type DownloadFormatId =
+export type VideoContainer = 'mp4' | 'mkv' | 'webm' | 'mov'
+
+export type AudioFormat =
+  | 'mp3'
+  | 'wav'
+  | 'flac'
+  | 'alac'
+  | 'm4a'
+  | 'opus'
+  | 'vorbis'
+  /** Keep the site's own audio stream, whatever it is. */
   | 'best'
-  | '2160p'
-  | '1440p'
-  | '1080p'
-  | '720p'
-  | '480p'
-  | '360p'
-  | 'audio-mp3'
-  | 'audio-best'
+
+/** What to save: a video in a container at (up to) a height, or just the audio in a format. */
+export type DownloadChoice =
+  | {
+      kind: 'video'
+      container: VideoContainer
+      /** Tallest picture to accept, in pixels. Null takes the best the site has. */
+      maxHeight: number | null
+    }
+  | {
+      kind: 'audio'
+      format: AudioFormat
+      /** For the lossy formats. Empty keeps the best the format allows. */
+      bitrateKbps?: number
+    }
 
 export interface VideoInfo {
   url: string
@@ -289,11 +306,46 @@ export interface VideoInfo {
   isLive: boolean
 }
 
+export interface PlaylistEntry {
+  id: string
+  /** The link to download this item from. */
+  url: string
+  title: string
+  durationSec?: number
+}
+
+export interface PlaylistInfo {
+  url: string
+  title: string
+  uploader?: string
+  entries: PlaylistEntry[]
+  /** Items the site reported that can't be downloaded (private, deleted, no link). */
+  skipped: number
+  /** There were more items than are listed here. */
+  truncated: boolean
+}
+
+/** What a pasted link turned out to be. */
+export type LinkInfo =
+  | {
+      kind: 'video'
+      info: VideoInfo
+      /** The link also names a playlist this video belongs to. */
+      playlistUrl?: string
+    }
+  | { kind: 'playlist'; playlist: PlaylistInfo }
+
 export interface DownloadRequest {
   id: string
   url: string
-  format: DownloadFormatId
+  choice: DownloadChoice
   outputDir: string
+  /** A folder to create inside outputDir, for a playlist. */
+  subfolder?: string
+  /** Position in a playlist, which is put in front of the file name so the order is kept. */
+  index?: number
+  /** How many digits to pad the position to. */
+  indexWidth?: number
 }
 
 export interface DownloadProgress {

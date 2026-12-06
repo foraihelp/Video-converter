@@ -29,6 +29,17 @@ Chromium can't decode ProRes, DNxHR, MPEG-2, WMV, DivX, AC-3 and similar, so for
 
 Effects need re-encoding, so they are ignored in Fast copy mode. Settings that can't work for a queued file (for example a size above 8192) are explained in the panel and Convert stays disabled until they are fixed. Legacy DNxHD only allows a few fixed frame sizes; use a DNxHR profile with effects.
 
+## Downloader (videos, music and playlists)
+
+The **Download** tab saves videos and music from YouTube, Vimeo, SoundCloud and the many other sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) understands. Paste a link and press **Look up**. The first time, the app fetches yt-dlp and a small JavaScript engine (checked against published checksums); **Update downloader** keeps it current as sites change.
+
+- **Video** – pick the quality (best, 4K, 1440p … 360p; only heights the video actually has are offered) and the file type: **MP4** (H.264, plays everywhere), **MKV** (takes anything, so it always works), **WebM** (VP9/AV1 with Opus/Vorbis, when the site offers them) or **MOV** (H.264, for editors and Apple apps).
+- **Audio only** – **MP3**, **WAV** (uncompressed 16-bit PCM), **FLAC**, **ALAC**, **M4A (AAC)**, **Opus**, **OGG Vorbis**, or the site's **original** audio untouched. The lossy formats take a bitrate. Title, artist and cover picture are embedded where the format can hold them (not in WAV or the untouched original). WAV works from any link, video or music; note that a site that streams compressed audio can't give more quality than that source, just in a bigger file.
+- **Playlists** – a playlist, channel, album or SoundCloud set shows its items with durations; tick the ones you want, choose a format and download them all. Options: save into a folder named after the playlist, and number the files (`03 - Title.mp3`) so the order is kept. A video link that also names a YouTube playlist offers **Load the whole playlist**. Lists are capped at 500 items; private or deleted items are skipped and counted.
+- **Queue** – two downloads run at a time, the rest wait; each can be cancelled, or use **Cancel all**. Finished files can be opened in their folder or sent to the **Convert** tab to trim or re-encode.
+
+Limits: copy-protected (DRM) videos, private videos and anything that needs a login can't be downloaded; Vimeo links of the form `vimeo.com/<id>` are rewritten to the player link, which Vimeo doesn't gate. Only download what you own or have permission to save; downloading can breach a site's terms of service.
+
 ## Supported output containers
 
 `.mov`, `.mkv`, `.mp4`, `.avi`, `.ts`, `.m2ts`, `.webm`

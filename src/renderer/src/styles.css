@@ -731,6 +731,136 @@ body {
   gap: 8px;
 }
 
+.dl-list-bar {
+  padding: 0 2px;
+}
+
+.dl-spacer {
+  flex: 1;
+}
+
+.dl-format {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  align-self: stretch;
+}
+
+.dl-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.dl-seg button {
+  padding: 6px 16px;
+  border: none;
+  border-radius: 0;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.dl-seg button.active {
+  background: var(--accent-b);
+  color: #fff;
+}
+
+.dl-selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.dl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dl-hint {
+  margin: 0;
+  max-width: 520px;
+  line-height: 1.5;
+}
+
+.dl-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.dl-playlist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.dl-playlist p {
+  margin: 0;
+}
+
+.dl-pl-bar {
+  flex-wrap: wrap;
+}
+
+.dl-entries {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 300px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.dl-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  font-size: 13px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dl-entry:hover {
+  background: var(--panel);
+}
+
+.dl-entry-n {
+  width: 28px;
+  flex-shrink: 0;
+  text-align: right;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-entry-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-entry-dur {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-start {
+  align-self: flex-start;
+}
+
 .dl-footer {
   display: flex;
   align-items: center;

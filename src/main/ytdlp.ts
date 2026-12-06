@@ -23,15 +23,25 @@ import {
   formatEta,
   formatSpeed,
   isValidVideoUrl,
+  normalizeVideoUrl,
   parseYtDlpLine,
   summarizeError
 } from './ytdlpArgs'
+import {
+  MAX_PLAYLIST_ITEMS,
+  sanitizeFolderName,
+  titleFromUrl,
+  validateChoice,
+  youtubePlaylistUrl
+} from '../shared/download'
 import type {
   DownloadDone,
   DownloadProgress,
   DownloadRequest,
   DownloaderSetupEvent,
   DownloaderStatus,
+  LinkInfo,
+  PlaylistEntry,
   VideoInfo
 } from '../shared/types'
 
@@ -251,13 +261,82 @@ async function fetchThumbnail(url: string | undefined): Promise<string | undefin
   }
 }
 
-async function getInfo(url: string): Promise<VideoInfo> {
-  const runtime = existsSync(qjsPath()) ? qjsPath() : null
-  const { code, stdout, stderr } = await capture(ytdlpPath(), buildInfoArgs(url, runtime), 90_000)
-  if (code !== 0) throw new Error(summarizeError(stderr))
+type Json = Record<string, unknown>
 
-  const parsed = JSON.parse(stdout) as Record<string, unknown>
-  const root = (Array.isArray(parsed.entries) ? parsed.entries[0] : parsed) as Record<string, unknown>
+async function runInfo(url: string): Promise<Json> {
+  const runtime = existsSync(qjsPath()) ? qjsPath() : null
+  const { code, stdout, stderr } = await capture(ytdlpPath(), buildInfoArgs(url, runtime), 150_000)
+  if (code !== 0) throw new Error(summarizeError(stderr))
+  return JSON.parse(stdout) as Json
+}
+
+const UNAVAILABLE_TITLES = /^\[(private|deleted|unavailable) video\]$/i
+
+// HTML's names for the characters 160-255 (accented letters and symbols), in code order.
+const LATIN1_ENTITIES =
+  ('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 ' +
+    'acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde ' +
+    'Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute ' +
+    'Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde ' +
+    'auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc ' +
+    'otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml').split(' ')
+const PUNCTUATION_ENTITIES: Record<string, string> = {
+  hellip: '…', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', trade: '™', euro: '€'
+}
+
+/** Some sites (Vimeo's lists) send titles HTML-escaped: "&Agrave; toi", "Tom &amp; Jerry". */
+function decodeEntities(text: string): string {
+  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (whole, body: string) => {
+    const lower = body.toLowerCase()
+    if (lower in named) return named[lower]
+    if (lower.startsWith('#')) {
+      const code = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10)
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+    }
+    const latin1 = LATIN1_ENTITIES.indexOf(body)
+    if (latin1 >= 0) return String.fromCharCode(160 + latin1)
+    return PUNCTUATION_ENTITIES[body] ?? whole
+  })
+}
+
+function toPlaylist(root: Json, url: string): LinkInfo {
+  const raw = (Array.isArray(root.entries) ? root.entries : []) as Array<Json | null>
+  const entries: PlaylistEntry[] = []
+  let skipped = 0
+  for (const e of raw) {
+    const link = e && (typeof e.url === 'string' ? e.url : typeof e.webpage_url === 'string' ? e.webpage_url : '')
+    const title = e && typeof e.title === 'string' ? decodeEntities(e.title) : ''
+    if (!e || !link || !isValidVideoUrl(link) || UNAVAILABLE_TITLES.test(title)) {
+      skipped += 1
+      continue
+    }
+    const id = String(e.id ?? '')
+    entries.push({
+      id,
+      url: link,
+      title: title || titleFromUrl(link, id),
+      durationSec: typeof e.duration === 'number' ? e.duration : undefined
+    })
+  }
+  if (entries.length === 0) throw new Error('That playlist has no videos that can be downloaded.')
+
+  const total = typeof root.playlist_count === 'number' ? root.playlist_count : undefined
+  return {
+    kind: 'playlist',
+    playlist: {
+      url,
+      title: typeof root.title === 'string' && root.title ? decodeEntities(root.title) : 'Playlist',
+      uploader:
+        typeof root.uploader === 'string' ? root.uploader : typeof root.channel === 'string' ? root.channel : undefined,
+      entries,
+      skipped,
+      truncated: (total !== undefined && total > raw.length) || raw.length >= MAX_PLAYLIST_ITEMS
+    }
+  }
+}
+
+async function toVideo(root: Json, url: string): Promise<LinkInfo> {
   const formats = (Array.isArray(root.formats) ? root.formats : []) as Array<Record<string, unknown>>
   const heights = [
     ...new Set(
@@ -267,8 +346,9 @@ async function getInfo(url: string): Promise<VideoInfo> {
     )
   ].sort((a, b) => b - a)
 
-  return {
-    url: typeof root.webpage_url === 'string' ? root.webpage_url : url.trim(),
+  const info: VideoInfo = {
+    // The link that worked, not the page's own address: for Vimeo the two differ and only this one opens.
+    url,
     id: String(root.id ?? ''),
     title: String(root.title ?? 'Untitled'),
     uploader: typeof root.uploader === 'string' ? root.uploader : undefined,
@@ -277,6 +357,39 @@ async function getInfo(url: string): Promise<VideoInfo> {
     heights,
     isLive: root.is_live === true || root.live_status === 'is_upcoming'
   }
+  return { kind: 'video', info, playlistUrl: youtubePlaylistUrl(url) }
+}
+
+/** Works out whether a link is one video or a playlist, and describes it. */
+export async function getInfo(url: string): Promise<LinkInfo> {
+  const typed = url.trim()
+  const candidates = [...new Set([normalizeVideoUrl(typed), typed])]
+  let root: Json | undefined
+  let used = typed
+  let firstError: Error | undefined
+  for (const candidate of candidates) {
+    try {
+      root = await runInfo(candidate)
+      used = candidate
+      break
+    } catch (err) {
+      firstError ??= err instanceof Error ? err : new Error(String(err))
+    }
+  }
+  if (!root) throw firstError ?? new Error('Couldn’t read that link.')
+
+  const isPlaylist = root._type === 'playlist' || Array.isArray(root.entries)
+  if (!isPlaylist) return toVideo(root, used)
+
+  // A channel's own page lists its tabs (Videos, Live, Shorts); the videos are what's wanted.
+  const raw = (Array.isArray(root.entries) ? root.entries : []) as Array<Json | null>
+  const onlyTabs = raw.length > 0 && raw.every((e) => e && e._type === 'playlist')
+  const home = typeof root.webpage_url === 'string' ? root.webpage_url.replace(/\/+$/, '') : ''
+  if (onlyTabs && home) {
+    root = await runInfo(`${home}/videos`)
+    used = `${home}/videos`
+  }
+  return toPlaylist(root, used)
 }
 
 interface ActiveDownload {
@@ -296,7 +409,7 @@ function killTree(child: ChildProcess): void {
   }
 }
 
-function startDownload(
+export function startDownload(
   req: DownloadRequest,
   sendProgress: (p: DownloadProgress) => void,
   sendDone: (d: DownloadDone) => void
@@ -304,17 +417,37 @@ function startDownload(
   const fail = (error: string): void => sendDone({ id: req.id, success: false, error })
 
   if (!isValidVideoUrl(req.url)) return fail('That doesn’t look like a valid link.')
+  const choiceProblem = validateChoice(req.choice)
+  if (choiceProblem) return fail(choiceProblem)
   if (!existsSync(req.outputDir) || !statSync(req.outputDir).isDirectory()) return fail('The save folder no longer exists.')
   if (active.has(req.id)) return fail('That download is already running.')
   if (!existsSync(ytdlpPath())) return fail('The downloader isn’t set up yet.')
 
-  const args = buildDownloadArgs({
-    url: req.url,
-    format: req.format,
-    outputDir: req.outputDir,
-    ffmpegPath: getFfmpegPath(),
-    jsRuntimePath: existsSync(qjsPath()) ? qjsPath() : null
-  })
+  // A playlist goes in a folder of its own. The name is cleaned to a single folder name first.
+  let saveDir = req.outputDir
+  if (typeof req.subfolder === 'string' && req.subfolder.trim()) {
+    saveDir = join(req.outputDir, sanitizeFolderName(req.subfolder))
+    try {
+      mkdirSync(saveDir, { recursive: true })
+    } catch {
+      return fail('Couldn’t create the playlist folder.')
+    }
+  }
+
+  let args: string[]
+  try {
+    args = buildDownloadArgs({
+      url: req.url,
+      choice: req.choice,
+      outputDir: saveDir,
+      ffmpegPath: getFfmpegPath(),
+      jsRuntimePath: existsSync(qjsPath()) ? qjsPath() : null,
+      index: Number.isInteger(req.index) ? req.index : undefined,
+      indexWidth: Number.isInteger(req.indexWidth) ? req.indexWidth : undefined
+    })
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err))
+  }
   const child = spawn(ytdlpPath(), args, { windowsHide: true, env: childEnv() })
   const job: ActiveDownload = { child, canceled: false, files: new Set() }
   active.set(req.id, job)
@@ -322,6 +455,7 @@ function startDownload(
   let streams = 1
   let currentStream = -1
   let finalPath: string | undefined
+  let existingPath: string | undefined
   let processing = false
   let stderr = ''
   let buffer = ''
@@ -340,6 +474,9 @@ function startDownload(
         break
       case 'file':
         finalPath = parsed.path
+        break
+      case 'existing':
+        existingPath = parsed.path
         break
       case 'processing':
         if (!processing) {
@@ -392,6 +529,10 @@ function startDownload(
     if (code === 0 && finalPath && existsSync(finalPath)) {
       return sendDone({ id: req.id, success: true, filePath: finalPath })
     }
+    // The file was saved by an earlier run; yt-dlp just says so.
+    if (code === 0 && existingPath && existsSync(existingPath)) {
+      return sendDone({ id: req.id, success: true, filePath: existingPath })
+    }
     fail(code === 0 ? 'The download finished but the file couldn’t be found.' : summarizeError(stderr))
   })
 }
@@ -430,7 +571,7 @@ export function setupDownloader(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('dl:info', (_evt, url: string) =>
     toResult(async () => {
       if (typeof url !== 'string' || !isValidVideoUrl(url)) throw new Error('That doesn’t look like a valid link.')
-      return { info: await getInfo(url) }
+      return { link: await getInfo(url) }
     })
   )
 

@@ -1,23 +1,39 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  DownloadFormatId,
+  AudioFormat,
+  DownloadChoice,
+  DownloadRequest,
   DownloaderSetupEvent,
   DownloaderStatus,
-  VideoInfo
+  LinkInfo,
+  VideoContainer
 } from '../../../shared/types'
-import { formatsForHeights } from '../../../shared/download'
-import { formatTimecode } from '../../../shared/time'
+import {
+  AUDIO_BITRATES,
+  AUDIO_FORMATS,
+  VIDEO_CONTAINERS,
+  describeChoice,
+  formatDuration,
+  isLossy,
+  qualityOptions,
+  sanitizeFolderName,
+  totalDuration,
+  validateChoice
+} from '../../../shared/download'
 
 interface Props {
   hidden: boolean
   onSendToConverter: (paths: string[]) => void
 }
 
+type ItemStatus = 'queued' | 'downloading' | 'processing' | 'done' | 'error' | 'canceled'
+
 interface DownloadItem {
   id: string
   title: string
-  format: DownloadFormatId
-  status: 'downloading' | 'processing' | 'done' | 'error' | 'canceled'
+  label: string
+  request: DownloadRequest
+  status: ItemStatus
   percent: number
   speed?: string
   eta?: string
@@ -25,18 +41,62 @@ interface DownloadItem {
   error?: string
 }
 
-const DIR_KEY = 'vc.downloadDir'
+/** How many downloads run at the same time; the rest wait their turn. */
+const MAX_PARALLEL = 2
 
-const SHORT_FORMAT: Record<DownloadFormatId, string> = {
-  best: 'Best',
-  '2160p': '4K',
-  '1440p': '1440p',
-  '1080p': '1080p',
-  '720p': '720p',
-  '480p': '480p',
-  '360p': '360p',
-  'audio-mp3': 'MP3',
-  'audio-best': 'Audio'
+const DIR_KEY = 'vc.downloadDir'
+const PREFS_KEY = 'vc.downloadPrefs'
+
+/** Everything the format pickers hold, so switching Video/Audio doesn't lose either side. */
+interface Prefs {
+  kind: 'video' | 'audio'
+  container: VideoContainer
+  maxHeight: number | null
+  format: AudioFormat
+  bitrateKbps?: number
+}
+
+const DEFAULT_PREFS: Prefs = { kind: 'video', container: 'mp4', maxHeight: 1080, format: 'mp3' }
+
+function choiceOf(prefs: Prefs, heights?: number[]): DownloadChoice {
+  if (prefs.kind === 'audio') {
+    return {
+      kind: 'audio',
+      format: prefs.format,
+      bitrateKbps: isLossy(prefs.format) ? prefs.bitrateKbps : undefined
+    }
+  }
+  // A cap the video doesn't reach (1080p chosen, 720p video) is the same as "best".
+  const offered = qualityOptions(heights).some((o) => o.value === prefs.maxHeight)
+  return { kind: 'video', container: prefs.container, maxHeight: offered ? prefs.maxHeight : null }
+}
+
+function readPrefs(): Prefs {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null') as Partial<Prefs> | null
+    if (!parsed) return DEFAULT_PREFS
+    const prefs: Prefs = {
+      kind: parsed.kind === 'audio' ? 'audio' : 'video',
+      container: parsed.container ?? DEFAULT_PREFS.container,
+      maxHeight: parsed.maxHeight === undefined ? DEFAULT_PREFS.maxHeight : parsed.maxHeight,
+      format: parsed.format ?? DEFAULT_PREFS.format,
+      bitrateKbps: parsed.bitrateKbps
+    }
+    const bad =
+      validateChoice({ kind: 'video', container: prefs.container, maxHeight: prefs.maxHeight }) ||
+      validateChoice({ kind: 'audio', format: prefs.format, bitrateKbps: prefs.bitrateKbps })
+    return bad ? DEFAULT_PREFS : prefs
+  } catch {
+    return DEFAULT_PREFS
+  }
+}
+
+function savePrefs(prefs: Prefs): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    // Not fatal: the choice just isn't remembered.
+  }
 }
 
 function readSavedDir(): string | null {
@@ -55,8 +115,12 @@ function saveDir(dir: string): void {
   }
 }
 
+const isActive = (s: ItemStatus): boolean => s === 'downloading' || s === 'processing'
+
 function statusText(item: DownloadItem): string {
   switch (item.status) {
+    case 'queued':
+      return 'Waiting…'
     case 'downloading':
       return [`${Math.round(item.percent)}%`, item.speed, item.eta && `${item.eta} left`]
         .filter(Boolean)
@@ -81,10 +145,17 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
   const [url, setUrl] = useState('')
   const [fetching, setFetching] = useState(false)
   const [fetchError, setFetchError] = useState<string | null>(null)
-  const [info, setInfo] = useState<VideoInfo | null>(null)
-  const [format, setFormat] = useState<DownloadFormatId>('best')
+  const [link, setLink] = useState<LinkInfo | null>(null)
+  const [prefs, setPrefs] = useState<Prefs>(readPrefs)
   const [outputDir, setOutputDir] = useState<string | null>(readSavedDir())
   const [items, setItems] = useState<DownloadItem[]>([])
+
+  // Playlist options. Positions (not ids) because some sites list the same id twice.
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [ownFolder, setOwnFolder] = useState(true)
+  const [numbered, setNumbered] = useState(true)
+
+  const started = useRef(new Set<string>())
 
   useEffect(() => {
     void window.api.downloader.getStatus().then(setTool)
@@ -98,7 +169,7 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
     const offProgress = window.api.downloader.onProgress((p) =>
       setItems((prev) =>
         prev.map((i) =>
-          i.id === p.id
+          i.id === p.id && isActive(i.status)
             ? { ...i, status: p.stage, percent: p.percent, speed: p.speed, eta: p.eta }
             : i
         )
@@ -122,12 +193,33 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
     }
   }, [])
 
+  // The queue: start waiting items while fewer than MAX_PARALLEL are running.
+  useEffect(() => {
+    const running = items.filter((i) => isActive(i.status)).length
+    const next = items
+      .filter((i) => i.status === 'queued' && !started.current.has(i.id))
+      .slice(0, Math.max(0, MAX_PARALLEL - running))
+    if (next.length === 0) return
+    for (const item of next) {
+      started.current.add(item.id)
+      void window.api.downloader.start(item.request)
+    }
+    const ids = new Set(next.map((i) => i.id))
+    setItems((prev) => prev.map((i) => (ids.has(i.id) ? { ...i, status: 'downloading' } : i)))
+  }, [items])
+
+  const updatePrefs = useCallback((patch: Partial<Prefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch }
+      savePrefs(next)
+      return next
+    })
+  }, [])
+
   const runSetup = useCallback(async (mode: 'setup' | 'update') => {
     setSetup({ running: true })
     const result =
-      mode === 'setup'
-        ? await window.api.downloader.setup()
-        : await window.api.downloader.update()
+      mode === 'setup' ? await window.api.downloader.setup() : await window.api.downloader.update()
     if (result.ok) {
       setSetup({ running: false })
       setTool(await window.api.downloader.getStatus())
@@ -136,21 +228,25 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
     }
   }, [])
 
-  const fetchInfo = useCallback(async () => {
-    if (!url.trim() || fetching) return
-    setFetching(true)
-    setFetchError(null)
-    setInfo(null)
-    const result = await window.api.downloader.getInfo(url.trim())
-    setFetching(false)
-    if (!result.ok) {
-      setFetchError(result.error)
-      return
-    }
-    setInfo(result.info)
-    const offered = formatsForHeights(result.info.heights).map((f) => f.id)
-    setFormat(offered.includes('1080p') ? '1080p' : 'best')
-  }, [url, fetching])
+  const lookUp = useCallback(
+    async (target: string) => {
+      if (!target.trim() || fetching) return
+      setFetching(true)
+      setFetchError(null)
+      setLink(null)
+      const result = await window.api.downloader.getInfo(target.trim())
+      setFetching(false)
+      if (!result.ok) {
+        setFetchError(result.error)
+        return
+      }
+      setLink(result.link)
+      if (result.link.kind === 'playlist') {
+        setSelected(new Set(result.link.playlist.entries.map((_, i) => i)))
+      }
+    },
+    [fetching]
+  )
 
   const chooseFolder = useCallback(async () => {
     const dir = await window.api.chooseOutputDir()
@@ -160,15 +256,71 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
     }
   }, [])
 
-  const startDownload = useCallback(() => {
-    if (!info || !outputDir) return
-    const id = crypto.randomUUID()
-    setItems((prev) => [
-      { id, title: info.title, format, status: 'downloading', percent: 0 },
-      ...prev
+  const heights = link?.kind === 'video' ? link.info.heights : undefined
+  const choice = useMemo(() => choiceOf(prefs, heights), [prefs, heights])
+  const choiceName = describeChoice(choice)
+
+  const enqueue = useCallback(
+    (entries: Array<{ title: string; request: Omit<DownloadRequest, 'id'> }>) => {
+      const added: DownloadItem[] = entries.map(({ title, request }) => {
+        const id = crypto.randomUUID()
+        return {
+          id,
+          title,
+          label: describeChoice(request.choice),
+          request: { ...request, id },
+          status: 'queued',
+          percent: 0
+        }
+      })
+      // New downloads go on top, but a playlist keeps its own order.
+      setItems((prev) => [...added, ...prev])
+    },
+    []
+  )
+
+  const downloadVideo = useCallback(() => {
+    if (link?.kind !== 'video' || !outputDir) return
+    enqueue([
+      { title: link.info.title, request: { url: link.info.url, choice, outputDir } }
     ])
-    void window.api.downloader.start({ id, url: info.url, format, outputDir })
-  }, [info, format, outputDir])
+  }, [link, choice, outputDir, enqueue])
+
+  const downloadPlaylist = useCallback(() => {
+    if (link?.kind !== 'playlist' || !outputDir) return
+    const { playlist } = link
+    const width = Math.max(2, String(playlist.entries.length).length)
+    const subfolder = ownFolder ? sanitizeFolderName(playlist.title) : undefined
+    const chosen = playlist.entries
+      .map((entry, position) => ({ entry, position }))
+      .filter(({ position }) => selected.has(position))
+    enqueue(
+      chosen.map(({ entry, position }) => ({
+        title: entry.title,
+        request: {
+          url: entry.url,
+          choice,
+          outputDir,
+          subfolder,
+          index: numbered ? position + 1 : undefined,
+          indexWidth: width
+        }
+      }))
+    )
+  }, [link, outputDir, ownFolder, numbered, selected, choice, enqueue])
+
+  const cancelItem = useCallback((item: DownloadItem) => {
+    if (item.status === 'queued') {
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: 'canceled' } : i)))
+    } else {
+      void window.api.downloader.cancel(item.id)
+    }
+  }, [])
+
+  const cancelAll = useCallback(() => {
+    setItems((prev) => prev.map((i) => (i.status === 'queued' ? { ...i, status: 'canceled' } : i)))
+    for (const item of items) if (isActive(item.status)) void window.api.downloader.cancel(item.id)
+  }, [items])
 
   const rootClass = `dl ${hidden ? 'view-hidden' : ''}`
 
@@ -220,13 +372,125 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
     )
   }
 
-  const offeredFormats = info ? formatsForHeights(info.heights) : []
+  const containerHint = VIDEO_CONTAINERS.find((c) => c.id === prefs.container)?.hint
+  const audioHint = AUDIO_FORMATS.find((f) => f.id === prefs.format)?.hint
+  const showBitrate = prefs.kind === 'audio' && isLossy(prefs.format)
+
+  const formatPicker = (
+    <div className="dl-format">
+      <div className="dl-seg" role="group" aria-label="What to save">
+        <button
+          className={prefs.kind === 'video' ? 'active' : ''}
+          aria-pressed={prefs.kind === 'video'}
+          onClick={() => updatePrefs({ kind: 'video' })}
+        >
+          Video
+        </button>
+        <button
+          className={prefs.kind === 'audio' ? 'active' : ''}
+          aria-pressed={prefs.kind === 'audio'}
+          onClick={() => updatePrefs({ kind: 'audio' })}
+        >
+          Audio only
+        </button>
+      </div>
+
+      {prefs.kind === 'video' ? (
+        <>
+          <div className="dl-selects">
+            <label className="dl-field">
+              <span className="dl-label">Quality</span>
+              <select
+                aria-label="Video quality"
+                value={choice.kind === 'video' && choice.maxHeight !== null ? choice.maxHeight : ''}
+                onChange={(e) =>
+                  updatePrefs({ maxHeight: e.target.value === '' ? null : Number(e.target.value) })
+                }
+              >
+                {qualityOptions(heights).map((o) => (
+                  <option key={String(o.value)} value={o.value ?? ''}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="dl-field">
+              <span className="dl-label">Format</span>
+              <select
+                aria-label="Video format"
+                value={prefs.container}
+                onChange={(e) => updatePrefs({ container: e.target.value as VideoContainer })}
+              >
+                {VIDEO_CONTAINERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="dl-muted dl-hint">{containerHint}</p>
+        </>
+      ) : (
+        <>
+          <div className="dl-selects">
+            <label className="dl-field">
+              <span className="dl-label">Format</span>
+              <select
+                aria-label="Audio format"
+                value={prefs.format}
+                onChange={(e) => updatePrefs({ format: e.target.value as AudioFormat })}
+              >
+                {AUDIO_FORMATS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {showBitrate && (
+              <label className="dl-field">
+                <span className="dl-label">Quality</span>
+                <select
+                  aria-label="Audio quality"
+                  value={prefs.bitrateKbps ?? ''}
+                  onChange={(e) =>
+                    updatePrefs({ bitrateKbps: e.target.value === '' ? undefined : Number(e.target.value) })
+                  }
+                >
+                  <option value="">Best</option>
+                  {AUDIO_BITRATES.map((k) => (
+                    <option key={k} value={k}>
+                      {k} kbps
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="dl-muted dl-hint">{audioHint}</p>
+        </>
+      )}
+    </div>
+  )
+
+  const folderRow = (
+    <div className="dl-row dl-folder">
+      <span className="dl-muted dl-folder-path" title={outputDir ?? ''}>
+        Save to: {outputDir ?? '…'}
+      </span>
+      <button onClick={() => void chooseFolder()}>Choose…</button>
+    </div>
+  )
+
+  const unfinished = items.filter((i) => i.status === 'queued' || isActive(i.status)).length
+  const finished = items.length - unfinished
 
   return (
     <section className={rootClass}>
       <div className="dl-card">
         <label className="dl-label" htmlFor="dl-url">
-          Video link
+          Link to a video, a song or a playlist
         </label>
         <div className="dl-row">
           <input
@@ -234,70 +498,170 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
             className="dl-input"
             type="text"
             value={url}
-            placeholder="Paste a YouTube link"
+            placeholder="Paste a link — YouTube, Vimeo, SoundCloud and many more sites"
             spellCheck={false}
             onChange={(e) => setUrl(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void fetchInfo()}
+            onKeyDown={(e) => e.key === 'Enter' && void lookUp(url)}
           />
-          <button className="primary" disabled={!url.trim() || fetching} onClick={() => void fetchInfo()}>
-            {fetching ? 'Looking up…' : 'Get video'}
+          <button className="primary" disabled={!url.trim() || fetching} onClick={() => void lookUp(url)}>
+            {fetching ? 'Looking up…' : 'Look up'}
           </button>
         </div>
         {fetchError && <p className="trim-error">{fetchError}</p>}
 
-        {info && (
+        {link?.kind === 'video' && (
           <div className="dl-info">
-            {info.thumbnail && <img className="dl-thumb" src={info.thumbnail} alt="" />}
+            {link.info.thumbnail && <img className="dl-thumb" src={link.info.thumbnail} alt="" />}
             <div className="dl-info-body">
-              <div className="dl-title">{info.title}</div>
+              <div className="dl-title">{link.info.title}</div>
               <div className="dl-muted">
-                {[info.uploader, info.durationSec !== undefined && formatTimecode(info.durationSec)]
+                {[link.info.uploader, link.info.durationSec !== undefined && formatDuration(link.info.durationSec)]
                   .filter(Boolean)
                   .join(' · ')}
               </div>
 
-              {info.isLive ? (
+              {link.playlistUrl && (
+                <div className="dl-notice">
+                  <span>This video is part of a playlist.</span>
+                  <button disabled={fetching} onClick={() => void lookUp(link.playlistUrl!)}>
+                    Load the whole playlist
+                  </button>
+                </div>
+              )}
+
+              {link.info.isLive ? (
                 <p className="trim-error">Live streams can&rsquo;t be downloaded.</p>
               ) : (
                 <>
-                  <label className="dl-label" htmlFor="dl-format">
-                    Quality
-                  </label>
-                  <select
-                    id="dl-format"
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value as DownloadFormatId)}
-                  >
-                    {offeredFormats.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="dl-row dl-folder">
-                    <span className="dl-muted dl-folder-path" title={outputDir ?? ''}>
-                      Save to: {outputDir ?? '…'}
-                    </span>
-                    <button onClick={() => void chooseFolder()}>Choose…</button>
-                  </div>
-                  <button className="primary" disabled={!outputDir} onClick={startDownload}>
-                    Download
+                  {formatPicker}
+                  {folderRow}
+                  <button className="primary" disabled={!outputDir} onClick={downloadVideo}>
+                    Download as {choiceName}
                   </button>
                 </>
               )}
             </div>
           </div>
         )}
+
+        {link?.kind === 'playlist' && (
+          <div className="dl-playlist">
+            <div className="dl-title">{link.playlist.title}</div>
+            <div className="dl-muted">
+              {[
+                link.playlist.uploader,
+                `${link.playlist.entries.length} ${link.playlist.entries.length === 1 ? 'item' : 'items'}`,
+                totalDuration(link.playlist.entries) > 0 &&
+                  `${formatDuration(totalDuration(link.playlist.entries))} in total`
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+            {link.playlist.truncated && (
+              <p className="dl-muted">Only the first {link.playlist.entries.length} items are listed.</p>
+            )}
+            {link.playlist.skipped > 0 && (
+              <p className="dl-muted">
+                {link.playlist.skipped} {link.playlist.skipped === 1 ? 'item was' : 'items were'} left
+                out because {link.playlist.skipped === 1 ? 'it is' : 'they are'} private or no longer
+                available.
+              </p>
+            )}
+
+            <div className="dl-row dl-pl-bar">
+              <button
+                onClick={() => setSelected(new Set(link.playlist.entries.map((_, i) => i)))}
+                disabled={selected.size === link.playlist.entries.length}
+              >
+                Select all
+              </button>
+              <button onClick={() => setSelected(new Set())} disabled={selected.size === 0}>
+                Select none
+              </button>
+              <span className="dl-muted">
+                {selected.size} selected
+                {selected.size > 0 &&
+                  totalDuration(link.playlist.entries.filter((_, i) => selected.has(i))) > 0 &&
+                  ` · ${formatDuration(totalDuration(link.playlist.entries.filter((_, i) => selected.has(i))))}`}
+              </span>
+            </div>
+
+            <ul className="dl-entries" aria-label="Playlist items">
+              {link.playlist.entries.map((entry, i) => (
+                <li key={`${entry.id}-${i}`}>
+                  <label className="dl-entry">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(i)}
+                      onChange={(e) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev)
+                          if (e.target.checked) next.add(i)
+                          else next.delete(i)
+                          return next
+                        })
+                      }
+                    />
+                    <span className="dl-entry-n">{i + 1}</span>
+                    <span className="dl-entry-title" title={entry.title}>
+                      {entry.title}
+                    </span>
+                    <span className="dl-muted dl-entry-dur">{formatDuration(entry.durationSec)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+
+            {formatPicker}
+
+            <label className="fx-check">
+              <input type="checkbox" checked={ownFolder} onChange={(e) => setOwnFolder(e.target.checked)} />
+              Save into a folder named after the playlist
+            </label>
+            <label className="fx-check">
+              <input type="checkbox" checked={numbered} onChange={(e) => setNumbered(e.target.checked)} />
+              Number the files so they keep the playlist&rsquo;s order
+            </label>
+
+            {folderRow}
+            <button className="primary dl-start" disabled={!outputDir || selected.size === 0} onClick={downloadPlaylist}>
+              Download {selected.size} {selected.size === 1 ? 'item' : 'items'} as {choiceName}
+            </button>
+          </div>
+        )}
       </div>
 
       {items.length > 0 && (
         <div className="dl-list">
+          <div className="dl-row dl-list-bar">
+            <span className="dl-muted">
+              {unfinished > 0 ? `${unfinished} in progress or waiting` : 'All finished'}
+              {finished > 0 && unfinished > 0 && ` · ${finished} finished`}
+            </span>
+            <span className="dl-spacer" />
+            {unfinished > 0 && <button onClick={cancelAll}>Cancel all</button>}
+            {finished > 0 && (
+              <button
+                onClick={() => setItems((prev) => prev.filter((i) => i.status === 'queued' || isActive(i.status)))}
+              >
+                Clear finished
+              </button>
+            )}
+          </div>
           {items.map((item) => (
-            <div key={item.id} className={`queue-row status-${item.status === 'canceled' ? 'pending' : item.status === 'processing' ? 'running' : item.status}`}>
+            <div
+              key={item.id}
+              className={`queue-row status-${
+                item.status === 'canceled' || item.status === 'queued'
+                  ? 'pending'
+                  : item.status === 'processing'
+                    ? 'running'
+                    : item.status
+              }`}
+            >
               <div className="queue-row-main">
                 <span className="queue-filename" title={item.title}>
-                  {item.title} · {SHORT_FORMAT[item.format]}
+                  {item.title} · {item.label}
                 </span>
                 <span
                   className={`queue-status status-text-${
@@ -311,8 +675,8 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
                 <div className="queue-progress-fill" style={{ width: `${Math.round(item.percent)}%` }} />
               </div>
               <div className="queue-row-actions">
-                {(item.status === 'downloading' || item.status === 'processing') && (
-                  <button onClick={() => void window.api.downloader.cancel(item.id)}>Cancel</button>
+                {(item.status === 'queued' || isActive(item.status)) && (
+                  <button onClick={() => cancelItem(item)}>Cancel</button>
                 )}
                 {item.status === 'done' && item.filePath && (
                   <>
@@ -322,7 +686,7 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
                     <button onClick={() => onSendToConverter([item.filePath!])}>Convert / trim…</button>
                   </>
                 )}
-                {item.status !== 'downloading' && item.status !== 'processing' && (
+                {item.status !== 'queued' && !isActive(item.status) && (
                   <button onClick={() => setItems((prev) => prev.filter((i) => i.id !== item.id))}>
                     Remove
                   </button>

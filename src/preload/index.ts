@@ -14,7 +14,7 @@ import type {
   ProgressPayload,
   StartJobRequest,
   UpdateStatus,
-  VideoInfo
+  LinkInfo
 } from '../shared/types'
 
 type Listener<T> = (payload: T) => void
@@ -74,7 +74,7 @@ const api = {
       ipcRenderer.invoke('dl:setup'),
     update: (): Promise<{ ok: true; version: string } | { ok: false; error: string }> =>
       ipcRenderer.invoke('dl:update'),
-    getInfo: (url: string): Promise<{ ok: true; info: VideoInfo } | { ok: false; error: string }> =>
+    getInfo: (url: string): Promise<{ ok: true; link: LinkInfo } | { ok: false; error: string }> =>
       ipcRenderer.invoke('dl:info', url),
     start: (request: DownloadRequest): Promise<void> => ipcRenderer.invoke('dl:start', request),
     cancel: (id: string): Promise<void> => ipcRenderer.invoke('dl:cancel', id),
