@@ -20,6 +20,7 @@ const ALPHA_PIXEL_FORMATS = new Set([
 
 interface FfprobeStream {
   codec_type: string
+  bit_rate?: string
   codec_name?: string
   pix_fmt?: string
   width?: number
@@ -30,7 +31,7 @@ interface FfprobeStream {
 
 interface FfprobeOutput {
   streams: FfprobeStream[]
-  format: { duration?: string }
+  format: { duration?: string; bit_rate?: string }
 }
 
 /** Clockwise-or-not doesn't matter: 90 and 270 degrees both swap the displayed width and height. */
@@ -41,6 +42,23 @@ export function isQuarterTurn(stream: FfprobeStream): boolean {
   if (degrees === undefined || !Number.isFinite(degrees)) return false
   const normalised = ((Math.round(degrees) % 360) + 360) % 360
   return normalised === 90 || normalised === 270
+}
+
+/** The picture's bitrate: the stream's own figure, or the whole file's minus the sound when only that is given. */
+function videoKbps(
+  data: FfprobeOutput,
+  video: FfprobeStream | undefined,
+  audio: FfprobeStream | undefined
+): number | undefined {
+  const own = Number(video?.bit_rate)
+  if (Number.isFinite(own) && own > 0) return Math.round(own / 1000)
+  const whole = Number(data.format.bit_rate)
+  if (!Number.isFinite(whole) || whole <= 0) return undefined
+  const sound = audio ? Number(audio.bit_rate) : 0
+  // Without a figure for the sound we can't tell what part of the total is picture.
+  if (audio && !(sound > 0)) return undefined
+  const kbps = Math.round((whole - (sound || 0)) / 1000)
+  return kbps > 0 ? kbps : undefined
 }
 
 export async function probeFile(filePath: string): Promise<ProbeResult> {
@@ -68,6 +86,7 @@ export async function probeFile(filePath: string): Promise<ProbeResult> {
     hasAlpha: !!videoStream?.pix_fmt && ALPHA_PIXEL_FORMATS.has(videoStream.pix_fmt),
     width: turned ? videoStream?.height : videoStream?.width,
     height: turned ? videoStream?.width : videoStream?.height,
-    videoCodec: videoStream?.codec_name
+    videoCodec: videoStream?.codec_name,
+    videoKbps: videoKbps(data, videoStream, audioStream)
   }
 }

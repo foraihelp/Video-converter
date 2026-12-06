@@ -86,8 +86,40 @@ export interface ContainerDefinition {
   muxer: string
 }
 
-/** 'reencode' encodes with the selected codecs; 'copy' remuxes streams untouched (fast, lossless). */
-export type ProcessingMode = 'reencode' | 'copy'
+/**
+ * 'reencode' encodes with the selected codecs; 'copy' remuxes streams untouched (fast, lossless);
+ * 'compress' makes the file smaller, choosing the codec settings itself (see CompressSettings).
+ */
+export type ProcessingMode = 'reencode' | 'copy' | 'compress'
+
+export type CompressLevel = 'high' | 'balanced' | 'small'
+
+/** What "Compress" does: either keep a chosen quality, or fit under a chosen file size. */
+export interface CompressSettings {
+  goal: 'quality' | 'size'
+  /** For goal 'quality': how much quality to give up for a smaller file. */
+  level: CompressLevel
+  /** For goal 'size': the file must come out at or under this many megabytes (1 MB = 1,000,000 bytes). */
+  targetMB: number
+  codec: 'h264' | 'h265'
+  /** Shorter side of the picture is brought down to this if it is bigger. Null keeps the size. */
+  maxHeight: number | null
+  /** Audio bitrate; 0 removes the sound. */
+  audioKbps: number
+}
+
+/** Encoder details the app sets itself for a job (Compress); the Output Settings never show these. */
+export interface EncoderTuning {
+  /** Aim for this average video bitrate (kbps) instead of a constant quality. */
+  abrKbps?: number
+  /** With a constant quality: never go above this bitrate (kbps), so a result can't outgrow a source that was already small. */
+  capKbps?: number
+  /** x264/x265 speed preset. */
+  preset?: string
+  pixFmt?: string
+  /** Put the index at the front of an MP4 so it starts playing before it is fully loaded. */
+  faststart?: boolean
+}
 
 /** Portion of the source to keep. Either bound may be omitted (start of video / end of video). */
 export interface TrimRange {
@@ -197,6 +229,10 @@ export interface ConvertOptions {
   crf?: number
   /** kbps, for bitrate-controlled video codecs. */
   bitrateKbps?: number
+  /** Used when processingMode is 'compress'. */
+  compress?: CompressSettings
+  /** Set by the app while preparing a job, never by the user. */
+  tuning?: EncoderTuning
 }
 
 export interface QueueJob {
@@ -217,6 +253,9 @@ export interface QueueJob {
   trim?: TrimRange
   /** This file's own effects. When set they replace the shared ones for this file. */
   effects?: Effects
+  /** Set once a conversion finishes: how big the source and the result are. */
+  inputBytes?: number
+  outputBytes?: number
 }
 
 export interface ProbeResult {
@@ -227,6 +266,8 @@ export interface ProbeResult {
   width?: number
   height?: number
   videoCodec?: string
+  /** The picture's own bitrate in kbps, when the file says what it is. */
+  videoKbps?: number
 }
 
 export interface EffectsPreviewRequest {
@@ -255,6 +296,9 @@ export interface JobDonePayload {
   jobId: string
   success: boolean
   error?: string
+  /** File sizes, so the queue can show how much smaller the result is. */
+  inputBytes?: number
+  outputBytes?: number
 }
 
 export interface StartJobRequest {

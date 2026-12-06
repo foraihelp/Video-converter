@@ -1,4 +1,5 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
+import { statSync } from 'node:fs'
 import { join, dirname, basename, extname } from 'node:path'
 import { is } from './env'
 import { probeFile } from './probe'
@@ -27,6 +28,15 @@ function sanitizeFileBaseName(name: string): string {
     .replace(/\.+$/, '')
     .trim()
   return cleaned.length > 0 ? cleaned : 'output'
+}
+
+/** How big the source and the result are, for the savings shown in the queue. */
+function fileSizes(inputPath: string, outputPath: string): { inputBytes?: number; outputBytes?: number } {
+  try {
+    return { inputBytes: statSync(inputPath).size, outputBytes: statSync(outputPath).size }
+  } catch {
+    return {}
+  }
 }
 
 function createWindow(): void {
@@ -148,7 +158,8 @@ function registerIpcHandlers(mainWindow: BrowserWindow): void {
         mainWindow.webContents.send('convert:done', {
           jobId,
           success: result.success,
-          error: result.error
+          error: result.error,
+          ...(result.success ? fileSizes(inputPath, outputPath) : {})
         })
       }
     })

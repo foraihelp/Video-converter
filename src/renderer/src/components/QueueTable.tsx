@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { QueueJob } from '../../../shared/types'
 import { formatTimecode, trimmedDuration } from '../../../shared/time'
 import { describeEffects, hasActiveEffects } from '../../../shared/compose'
+import { describeSavings } from '../../../shared/compress'
 
 interface Props {
   jobs: QueueJob[]
@@ -81,8 +82,10 @@ function statusLabel(job: QueueJob): string {
       return 'Waiting'
     case 'running':
       return `${Math.round(job.progress * 100)}%`
-    case 'done':
-      return 'Done'
+    case 'done': {
+      const savings = describeSavings(job.inputBytes, job.outputBytes)
+      return savings ? `Done · ${savings}` : 'Done'
+    }
     case 'error':
       return `Error: ${job.error ?? 'unknown'}`
     case 'canceled':

@@ -5,6 +5,7 @@ import { DEFAULT_EFFECTS, hasActiveEffects, validateEffects } from '../../shared
 import OptionsPanel from './components/OptionsPanel'
 import Downloader from './components/Downloader'
 import Karaoke from './components/Karaoke'
+import { DEFAULT_COMPRESS } from '../../shared/compress'
 import EffectsDialog from './components/EffectsDialog'
 import PlayerModal from './components/PlayerModal'
 import QueueTable from './components/QueueTable'
@@ -18,6 +19,12 @@ function makeId(): string {
 function App(): React.JSX.Element {
   const [jobs, setJobs] = useState<QueueJob[]>([])
   const [outputDir, setOutputDir] = useState<string | null>(null)
+  // What the output file name is built from, kept current for work that finishes later.
+  const latestOutput = useRef<{ outputDir: string | null; suffix: string; container: ConvertOptions['container'] }>({
+    outputDir: null,
+    suffix: '_converted',
+    container: 'mov'
+  })
   const [outputSuffix, setOutputSuffix] = useState('_converted')
   const [isDragOver, setIsDragOver] = useState(false)
   const [isRunning, setIsRunning] = useState(false)
@@ -31,6 +38,7 @@ function App(): React.JSX.Element {
 
   const [options, setOptions] = useState<ConvertOptions>({
     processingMode: 'reencode',
+    compress: DEFAULT_COMPRESS,
     effects: DEFAULT_EFFECTS,
     codec: 'prores_hq',
     container: 'mov',
@@ -49,7 +57,7 @@ function App(): React.JSX.Element {
     const offProgress = window.api.onProgress(({ jobId, progress }) => {
       setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, progress } : j)))
     })
-    const offDone = window.api.onDone(({ jobId, success, error }) => {
+    const offDone = window.api.onDone(({ jobId, success, error, inputBytes, outputBytes }) => {
       setJobs((prev) =>
         prev.map((j) =>
           j.id === jobId
@@ -61,7 +69,9 @@ function App(): React.JSX.Element {
                     ? 'done'
                     : 'error',
                 progress: success ? 1 : j.progress,
-                error
+                error,
+                inputBytes: success ? inputBytes : undefined,
+                outputBytes: success ? outputBytes : undefined
               }
             : j
         )
@@ -129,11 +139,11 @@ function App(): React.JSX.Element {
     setJobs((prev) => [...prev, ...newJobs])
 
     for (const job of newJobs) {
-      const dir = outputDir ?? job.inputPath.slice(0, job.inputPath.lastIndexOf(job.inputPath.includes('\\') ? '\\' : '/'))
-      const [probe, outputPath] = await Promise.all([
-        window.api.probeFile(job.inputPath),
-        window.api.suggestOutputPath(job.inputPath, dir, outputSuffix, options.container)
-      ])
+      // Read after the file has been probed, so a container or suffix changed meanwhile still counts.
+      const probe = await window.api.probeFile(job.inputPath)
+      const latest = latestOutput.current
+      const dir = latest.outputDir ?? job.inputPath.slice(0, job.inputPath.lastIndexOf(job.inputPath.includes('\\') ? '\\' : '/'))
+      const outputPath = await window.api.suggestOutputPath(job.inputPath, dir, latest.suffix, latest.container)
       setJobs((prev) =>
         prev.map((j) =>
           j.id === job.id
@@ -238,6 +248,8 @@ function App(): React.JSX.Element {
     }
     setIsRunning(false)
   }, [options])
+
+  latestOutput.current = { outputDir, suffix: outputSuffix, container: options.container }
 
   const pendingCount = jobs.filter((j) => j.status === 'pending' || j.status === 'error').length
   const playerJob = jobs.find((j) => j.id === playerJobId) ?? null
@@ -414,7 +426,14 @@ function App(): React.JSX.Element {
         <div className="right-column">
           <OptionsPanel
             options={options}
-            onChange={setOptions}
+            onChange={(next) => {
+              // The file name suffix follows the mode, unless the user wrote their own.
+              if (next.processingMode !== options.processingMode) {
+                if (next.processingMode === 'compress' && outputSuffix === '_converted') setOutputSuffix('_compressed')
+                else if (options.processingMode === 'compress' && outputSuffix === '_compressed') setOutputSuffix('_converted')
+              }
+              setOptions(next)
+            }}
             onEditEffects={() => {
               setEffectsJobId(null)
               setEffectsOpen(true)

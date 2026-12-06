@@ -874,6 +874,34 @@ body {
   color: var(--text-faint);
 }
 
+/* ---------- Compress ---------- */
+
+.compress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compress .dl-seg {
+  align-self: flex-start;
+}
+
+.compress-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.compress-shortcuts button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.compress-shortcuts button.active {
+  border-color: var(--accent-b);
+  color: var(--text);
+}
+
 /* ---------- Karaoke ---------- */
 
 .kk-heading {

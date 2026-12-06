@@ -6,6 +6,8 @@ import type {
   ProcessingMode
 } from '../../../shared/types'
 import { DEFAULT_EFFECTS, describeEffects, hasActiveEffects } from '../../../shared/compose'
+import { DEFAULT_COMPRESS } from '../../../shared/compress'
+import CompressControls from './CompressControls'
 import { CONTAINERS, codecsForContainer, audioCodecsForContainer } from '../../../shared/codecDefinitions'
 
 interface Props {
@@ -38,12 +40,30 @@ function OptionsPanel({ options, onChange, onEditEffects, effectsError }: Props)
   const audioBitrateValue = options.audioBitrateKbps ?? selectedAudioDef?.defaultBitrateKbps ?? 192
 
   const copyMode = options.processingMode === 'copy'
+  const compressMode = options.processingMode === 'compress'
   const effectsActive = hasActiveEffects(options.effects)
   const effectSummary = describeEffects(options.effects)
 
   const handleModeChange = (processingMode: ProcessingMode): void => {
     // Matroska accepts almost any source codec, so it's the safest container for a stream copy.
-    update(processingMode === 'copy' ? { processingMode, container: 'mkv' } : { processingMode })
+    if (processingMode === 'copy') {
+      update({ processingMode, container: 'mkv' })
+    } else if (processingMode === 'compress') {
+      update({
+        processingMode,
+        compress: options.compress ?? DEFAULT_COMPRESS,
+        container: options.container === 'mkv' ? 'mkv' : 'mp4'
+      })
+    } else {
+      // Back to a normal conversion: make sure the codec and audio still suit the container.
+      const validCodecs = codecsForContainer(options.container)
+      const validAudio = audioCodecsForContainer(options.container)
+      update({
+        processingMode,
+        codec: validCodecs.some((c) => c.id === options.codec) ? options.codec : validCodecs[0].id,
+        audioCodec: validAudio.some((a) => a.id === options.audioCodec) ? options.audioCodec : validAudio[0].id
+      })
+    }
   }
 
   const handleContainerChange = (container: OutputContainer): void => {
@@ -67,6 +87,7 @@ function OptionsPanel({ options, onChange, onEditEffects, effectsError }: Props)
           onChange={(e) => handleModeChange(e.target.value as ProcessingMode)}
         >
           <option value="reencode">Convert (re-encode)</option>
+          <option value="compress">Compress (smaller file)</option>
           <option value="copy">Fast copy (lossless)</option>
         </select>
       </label>
@@ -79,6 +100,9 @@ function OptionsPanel({ options, onChange, onEditEffects, effectsError }: Props)
         </p>
       )}
 
+      {compressMode && <CompressControls options={options} onChange={onChange} />}
+
+      {!compressMode && (
       <label className="field">
         <span>Container</span>
         <select
@@ -94,8 +118,9 @@ function OptionsPanel({ options, onChange, onEditEffects, effectsError }: Props)
           ))}
         </select>
       </label>
+      )}
 
-      {!copyMode && (
+      {!copyMode && !compressMode && (
         <>
       <label className="field">
         <span>Codec</span>

@@ -29,6 +29,18 @@ Chromium can't decode ProRes, DNxHR, MPEG-2, WMV, DivX, AC-3 and similar, so for
 
 Effects need re-encoding, so they are ignored in Fast copy mode. Settings that can't work for a queued file (for example a size above 8192) are explained in the panel and Convert stays disabled until they are fixed. Legacy DNxHD only allows a few fixed frame sizes; use a DNxHR profile with effects.
 
+## Compress (smaller files)
+
+Set **Output Settings → Processing** to **Compress (smaller file)** to shrink videos without picking codecs yourself.
+
+- **By quality** – *High quality*, *Balanced* or *Small file*. Each level has a constant-quality target and is also capped at a share of the source's own bitrate (85%, 65%, 45%), so a video that was already heavily compressed can't come out bigger than it went in.
+- **To a file size** – give a size in MB (shortcuts for 10, 25 – Discord and email –, 50, 100 and 500 MB) and every file is squeezed to come out at or under it. The bitrate is worked out from each file's own length (after any trim), with a little headroom, so results usually land at 80–95% of the limit. A target that's impossible for the length (the picture would fall below about 80 kbps) is refused with a message instead of producing a broken file.
+- **Video format** – H.264 (plays everywhere) or H.265/HEVC (about 30–40% smaller at the same quality; older devices can't play it). Output is 8-bit, and MP4s are set up for streaming.
+- **Picture size** – leave it alone, or bring bigger pictures down to 1440p, 1080p, 720p, 480p or 360p. Smaller pictures are never enlarged, and a resize you set in Effects wins.
+- **Audio** – 192, 128, 96 or 64 kbps AAC, or remove the sound. Save as MP4 or MKV.
+
+Finished rows show what was saved, for example `Done · 10.3 MB → 4.3 MB (58% smaller)`. Effects, trimming and per-file Edit all work with Compress. A file that is already very small, or has a very low bitrate, may not shrink much.
+
 ## Downloader (videos, music and playlists)
 
 The **Download** tab saves videos and music from YouTube, Vimeo, SoundCloud and the many other sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) understands. Paste a link and press **Look up**. The first time, the app fetches yt-dlp and a small JavaScript engine (checked against published checksums); **Update downloader** keeps it current as sites change.

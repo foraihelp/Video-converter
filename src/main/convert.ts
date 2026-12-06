@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { getFfmpegPath } from './ffmpegPaths'
 import { buildConvertArgs } from './codecs'
 import { prepareCompose } from './compose'
+import { resolveCompress } from '../shared/compress'
 import { probeFile } from './probe'
 import { trimmedDuration } from '../shared/time'
 import type { ConvertOptions, TrimRange } from '../shared/types'
@@ -28,11 +29,23 @@ function parseTimeToSeconds(timeStr: string): number {
 }
 
 export async function runConversion(params: ConvertParams): Promise<ConvertRunHandle> {
-  const { inputPath, outputPath, options, trim, onProgress, onDone } = params
+  const { inputPath, outputPath, trim, onProgress, onDone } = params
 
   const probe = await probeFile(inputPath).catch(() => null)
   const hasAudio = probe?.hasAudio ?? true
   const durationSec = trimmedDuration(trim, probe?.durationSec ?? 0)
+
+  // Compress is worked out per file (its length decides the bitrate for a target size), then runs
+  // as an ordinary re-encode.
+  let options = params.options
+  if (options.processingMode === 'compress') {
+    const resolved = resolveCompress(options, { durationSec, width: probe?.width, height: probe?.height, hasAudio, videoKbps: probe?.videoKbps })
+    if ('error' in resolved) {
+      onDone({ success: false, error: resolved.error })
+      return { cancel: () => {} }
+    }
+    options = resolved.options
+  }
 
   const prepared = prepareCompose(options, probe)
   if ('error' in prepared) {

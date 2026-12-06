@@ -24,6 +24,23 @@ export {
 } from '../shared/codecDefinitions'
 
 /**
+ * Constant quality (CRF), or, when the job asks for a file size, an average bitrate held in check
+ * by a rate limit so a busy scene can't push the file over the target.
+ */
+function rateArgs(options: ConvertOptions, defaultCrf: number | undefined): string[] {
+  const abr = options.tuning?.abrKbps
+  if (abr !== undefined) {
+    return ['-b:v', `${abr}k`, '-maxrate', `${Math.round(abr * 1.1)}k`, '-bufsize', `${abr * 2}k`]
+  }
+  const cap = options.tuning?.capKbps
+  return [
+    '-crf',
+    String(options.crf ?? defaultCrf),
+    ...(cap !== undefined ? ['-maxrate', `${cap}k`, '-bufsize', `${cap * 2}k`] : [])
+  ]
+}
+
+/**
  * Builds the ffmpeg video-codec-related args (codec, pixel format, profile, quality)
  * for the given codec + options. Audio/metadata/map args are assembled separately.
  */
@@ -86,23 +103,20 @@ export function buildVideoArgs(options: ConvertOptions): string[] {
       break
     }
     case 'h264': {
-      const crf = options.crf ?? def.defaultCrf
-      args.push('-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p')
+      args.push('-c:v', 'libx264', '-preset', options.tuning?.preset ?? 'slow', ...rateArgs(options, def.defaultCrf), '-pix_fmt', options.tuning?.pixFmt ?? 'yuv420p')
       break
     }
     case 'h265': {
-      const crf = options.crf ?? def.defaultCrf
       args.push(
         '-c:v',
         'libx265',
         '-preset',
-        'slow',
-        '-crf',
-        String(crf),
+        options.tuning?.preset ?? 'slow',
+        ...rateArgs(options, def.defaultCrf),
         '-tag:v',
         'hvc1',
         '-pix_fmt',
-        'yuv420p10le'
+        options.tuning?.pixFmt ?? 'yuv420p10le'
       )
       break
     }
@@ -256,6 +270,7 @@ export function buildConvertArgs(params: {
       : ['-an']),
     // Keeps stream-copied cuts starting at zero when the cut point falls between keyframes.
     ...(copyMode ? ['-avoid_negative_ts', 'make_zero'] : []),
+    ...(options.tuning?.faststart && options.container === 'mp4' ? ['-movflags', '+faststart'] : []),
     '-f',
     getContainerDefinition(options.container).muxer,
     '-progress',
