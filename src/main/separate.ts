@@ -22,17 +22,32 @@ export class Canceled extends Error {
   }
 }
 
-/** Decodes any audio or video file to 44.1 kHz stereo floats. */
+export interface DecodeRange {
+  /** Decode from here (seconds) and for this long; leave the length out to go to the end. */
+  startSec?: number
+  durationSec?: number
+  /** Give back an empty result instead of an error when there is no sound in the range. */
+  allowEmpty?: boolean
+}
+
+/** Decodes any audio or video file (or part of one) to 44.1 kHz stereo floats. */
 export function decodeStereo(
   ffmpegPath: string,
   inputPath: string,
   track: (child: ChildProcess) => void,
-  expectedSamples: number
+  expectedSamples: number,
+  range: DecodeRange = {}
 ): Promise<Stereo> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       ffmpegPath,
-      ['-v', 'error', '-i', inputPath, '-vn', '-map', '0:a:0', '-f', 'f32le', '-ac', '2', '-ar', String(SAMPLE_RATE), '-'],
+      [
+        '-v', 'error',
+        ...(range.startSec ? ['-ss', range.startSec.toFixed(3)] : []),
+        '-i', inputPath,
+        ...(range.durationSec ? ['-t', range.durationSec.toFixed(3)] : []),
+        '-vn', '-map', '0:a:0', '-f', 'f32le', '-ac', '2', '-ar', String(SAMPLE_RATE), '-'
+      ],
       { windowsHide: true }
     )
     track(child)
@@ -64,7 +79,8 @@ export function decodeStereo(
       }
       const frames = Math.floor(written / 2)
       if (frames === 0) {
-        reject(new Error('That file has no audio.'))
+        if (range.allowEmpty) resolve([new Float32Array(0), new Float32Array(0)])
+        else reject(new Error('That file has no audio.'))
         return
       }
       const left = new Float32Array(frames)
@@ -87,7 +103,12 @@ async function getSession(modelPath: string): Promise<import('onnxruntime-node')
   ortModule ??= await import('onnxruntime-node')
   const run = await ortModule.InferenceSession.create(modelPath, {
     executionProviders: ['cpu'],
-    graphOptimizationLevel: 'all'
+    // ONNX Runtime's graph optimiser needs about 4.6 GB while it loads this model, which is more than an
+    // ordinary 8 GB PC can spare. With it off the whole job stays near 1.3 GB, at the price of running
+    // about a third slower. The memory arena is off too: it would otherwise keep about 5 GB after the
+    // first piece of a song.
+    graphOptimizationLevel: 'disabled',
+    enableCpuMemArena: false
   })
   session = { path: modelPath, run }
   return run
@@ -105,21 +126,43 @@ export async function releaseModel(): Promise<void> {
 }
 
 /**
- * Splits a song into the singing and everything else with the Demucs model. Works through the
- * song in overlapping pieces and fades neighbours into each other so the joins can't be heard.
+ * Only one song can be separated at a time (the model is loaded once and is large). Returns a
+ * function that gives the slot back, or null when another job already has it.
  */
-export async function separate(
+let separating = false
+export function claimSeparator(): (() => void) | null {
+  if (separating) return null
+  separating = true
+  return () => {
+    separating = false
+  }
+}
+
+/** The model's four parts, in the order it returns them, each with a left and a right channel. */
+const STEM_CHANNELS = 8
+
+/**
+ * Splits a song with the Demucs model and mixes the parts straight into `routes.length` output
+ * channels: output o is the sum of every stem channel k times `routes[o][k]`, where k is
+ * stem × 2 + channel and the stems are drums, bass, other, voice. Works through the song in
+ * overlapping pieces and fades neighbours into each other so the joins can't be heard.
+ */
+export async function separateRouted(
   modelPath: string,
   mix: Stereo,
+  routes: number[][],
   onFraction: (fraction: number) => void,
   isCanceled: () => boolean
-): Promise<Separated> {
+): Promise<Float32Array[]> {
   const total = mix[0].length
   const ort = (ortModule ??= await import('onnxruntime-node'))
   const model = await getSession(modelPath)
 
-  const vocals: Stereo = [new Float32Array(total), new Float32Array(total)]
-  const instrumental: Stereo = [new Float32Array(total), new Float32Array(total)]
+  const outputs = routes.map(() => new Float32Array(total))
+  // Only the stem channels an output actually uses are visited.
+  const sources = routes.map((row) => Int32Array.from(row.flatMap((g, k) => (g !== 0 ? [k] : []))))
+  const gains = routes.map((row) => Float32Array.from(row.filter((g) => g !== 0)))
+  if (routes.some((row) => row.length !== STEM_CHANNELS)) throw new Error('Each route needs one gain per stem channel.')
   const weight = new Float32Array(total)
   const pieces = Math.max(1, Math.ceil((total - OVERLAP) / STRIDE))
 
@@ -143,26 +186,40 @@ export async function separate(
       if (!first && i < OVERLAP) w = i / (OVERLAP - 1)
       if (!last && i >= SEGMENT - OVERLAP) w = Math.min(w, (SEGMENT - 1 - i) / (OVERLAP - 1))
       weight[start + i] += w
-      for (let ch = 0; ch < 2; ch++) {
-        const drums = stems[(0 * 2 + ch) * SEGMENT + i]
-        const bass = stems[(1 * 2 + ch) * SEGMENT + i]
-        const other = stems[(2 * 2 + ch) * SEGMENT + i]
-        const voice = stems[(3 * 2 + ch) * SEGMENT + i]
-        instrumental[ch][start + i] += (drums + bass + other) * w
-        vocals[ch][start + i] += voice * w
+      for (let o = 0; o < outputs.length; o++) {
+        const from = sources[o]
+        const g = gains[o]
+        let sum = 0
+        for (let t = 0; t < from.length; t++) sum += stems[from[t] * SEGMENT + i] * g[t]
+        outputs[o][start + i] += sum * w
       }
     }
     onFraction((piece + 1) / pieces)
   }
 
-  for (let i = 0; i < total; i++) {
-    const w = weight[i] > 1e-6 ? 1 / weight[i] : 0
-    instrumental[0][i] *= w
-    instrumental[1][i] *= w
-    vocals[0][i] *= w
-    vocals[1][i] *= w
+  for (const out of outputs) {
+    for (let i = 0; i < total; i++) out[i] *= weight[i] > 1e-6 ? 1 / weight[i] : 0
   }
-  return { vocals, instrumental }
+  return outputs
+}
+
+// Karaoke wants the singing, and the music without it (drums + bass + the rest).
+const KARAOKE_ROUTES: number[][] = [
+  [0, 0, 0, 0, 0, 0, 1, 0], // singing, left
+  [0, 0, 0, 0, 0, 0, 0, 1], // singing, right
+  [1, 0, 1, 0, 1, 0, 0, 0], // music, left
+  [0, 1, 0, 1, 0, 1, 0, 0] // music, right
+]
+
+/** Splits a song into the singing and everything else. */
+export async function separate(
+  modelPath: string,
+  mix: Stereo,
+  onFraction: (fraction: number) => void,
+  isCanceled: () => boolean
+): Promise<Separated> {
+  const [vl, vr, il, ir] = await separateRouted(modelPath, mix, KARAOKE_ROUTES, onFraction, isCanceled)
+  return { vocals: [vl, vr], instrumental: [il, ir] }
 }
 
 /** How loud the singing is, in short steps of time: used to find where the voice is. */

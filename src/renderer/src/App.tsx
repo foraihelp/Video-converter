@@ -5,6 +5,7 @@ import { DEFAULT_EFFECTS, hasActiveEffects, validateEffects } from '../../shared
 import OptionsPanel from './components/OptionsPanel'
 import Downloader from './components/Downloader'
 import Karaoke from './components/Karaoke'
+import Spatial from './components/Spatial'
 import { DEFAULT_COMPRESS } from '../../shared/compress'
 import EffectsDialog from './components/EffectsDialog'
 import PlayerModal from './components/PlayerModal'
@@ -33,7 +34,7 @@ function App(): React.JSX.Element {
   const [playerJobId, setPlayerJobId] = useState<string | null>(null)
   const [effectsOpen, setEffectsOpen] = useState(false)
   const [effectsJobId, setEffectsJobId] = useState<string | null>(null)
-  const [view, setView] = useState<'convert' | 'download' | 'karaoke'>('convert')
+  const [view, setView] = useState<'convert' | 'download' | 'karaoke' | 'spatial'>('convert')
   const [karaokeSong, setKaraokeSong] = useState<{ path: string; nonce: number } | undefined>()
 
   const [options, setOptions] = useState<ConvertOptions>({
@@ -308,6 +309,12 @@ function App(): React.JSX.Element {
           >
             Karaoke
           </button>
+          <button
+            className={`tab ${view === 'spatial' ? 'active' : ''}`}
+            onClick={() => setView('spatial')}
+          >
+            Spatial
+          </button>
         </nav>
         <div className="header-spacer" />
         <UpdateIndicator
@@ -330,6 +337,8 @@ function App(): React.JSX.Element {
       />
 
       <Karaoke hidden={view !== 'karaoke'} incomingSong={karaokeSong} />
+
+      <Spatial hidden={view !== 'spatial'} />
 
       <div className={`layout ${view !== 'convert' ? 'view-hidden' : ''}`}>
         <div className="left-column">

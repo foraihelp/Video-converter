@@ -64,6 +64,21 @@ The singer is removed with Demucs (htdemucs, by Meta, MIT licence) running on yo
 
 Limits: the result is as good as the AI separation. Clean studio recordings come out best, and faint traces of the voice or of reverb can remain. Lyrics are drawn with the Segoe UI font on Windows, so scripts it lacks may show missing characters. Lyrics are copyrighted; use them for your own karaoke.
 
+## Spatial audio (3D headphones and 5.1 surround)
+
+The **Spatial** tab turns the sound of any song or video (MP3, WAV, FLAC, M4A, MP4, MKV, MOV, WebM… of any length) into a mix with a sense of space.
+
+**This is not Dolby Atmos or DTS:X.** Atmos is object based: a recording made for it carries separate sounds with 3D positions, and it is written with Dolby's licensed encoder. A stereo song or film soundtrack has no such positions, and FFmpeg cannot write Atmos. What the tab makes is:
+
+- **3D for headphones** – a stereo mix that works on any headphones (WAV, FLAC, MP3 320 kbps or M4A/AAC).
+- **5.1 surround** – for a home-cinema system or soundbar: Dolby Digital Plus (`.eac3`), Dolby Digital (`.ac3`), **DTS** (`.dts`), FLAC or WAV. These are ordinary 5.1 mixes in those formats, made at 48 kHz as cinema and TV equipment expects. DTS is written with FFmpeg's DTS encoder, which is still marked experimental: it plays in VLC and most players, but its quality is a little below Dolby's.
+
+You choose what you get: either or both sounds, as **sound files**, and, for a file with a picture, as a **video** (the original picture copied untouched, so it is quick and loses no quality, with the new sound as audio tracks: the 3D one first, then the 5.1 one; pick the track in your player). The video is saved as MP4 when everything fits in it and as MKV otherwise (DTS, FLAC and WAV need MKV), or in the type you choose.
+
+How: the sound is split into voice, drums, bass and instruments with the same Demucs model the Karaoke tab uses (downloaded once, shared between the two tabs). Each part is then placed: the voice mostly in the centre speaker, drums wide in front with their room sound behind, the bass in the front speakers and the bass channel (low notes only), and the instruments moved towards the back by an amount you pick (**Front stage**, **Immersive** or **Around you**). The rear speakers play a few milliseconds late so voices still seem to come from the front. For headphones, the five speakers are heard through a simple model of a head (the far ear hears a sound slightly later, quieter and duller; sounds from behind lose brightness) plus a few faint room echoes. It is a generic head, not your own, so the effect varies from person to person. The result is made as loud as the original, with peaks rounded off so it does not clip.
+
+Long files: the sound is worked on in overlapping two-minute pieces that are faded into each other and sent straight to the encoders, so a film needs no more memory than a song. Separating runs several times faster than real time on a fast computer, so a two-hour film takes on the order of half an hour there and longer on a laptop. Only one file can be processed at a time (also across the Karaoke tab). Only the first audio track of a file is used. A canceled or failed job leaves no half-made files.
+
 ## Supported output containers
 
 `.mov`, `.mkv`, `.mp4`, `.avi`, `.ts`, `.m2ts`, `.webm`

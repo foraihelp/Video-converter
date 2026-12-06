@@ -20,7 +20,10 @@ import type {
   KaraokeProgress,
   KaraokeRequest,
   KaraokeSongInfo,
-  LyricsLookup
+  LyricsLookup,
+  SpatialDone,
+  SpatialProgress,
+  SpatialRequest
 } from '../shared/types'
 
 type Listener<T> = (payload: T) => void
@@ -108,6 +111,12 @@ const api = {
     cancel: (id: string): Promise<void> => ipcRenderer.invoke('karaoke:cancel', id),
     onProgress: (cb: Listener<KaraokeProgress>) => subscribe('karaoke:progress', cb),
     onDone: (cb: Listener<KaraokeDone>) => subscribe('karaoke:done', cb)
+  },
+  spatial: {
+    start: (request: SpatialRequest): Promise<void> => ipcRenderer.invoke('spatial:start', request),
+    cancel: (id: string): Promise<void> => ipcRenderer.invoke('spatial:cancel', id),
+    onProgress: (cb: Listener<SpatialProgress>) => subscribe('spatial:progress', cb),
+    onDone: (cb: Listener<SpatialDone>) => subscribe('spatial:done', cb)
   },
   registerPreview: (filePath: string): Promise<string> =>
     ipcRenderer.invoke('preview:register', filePath),

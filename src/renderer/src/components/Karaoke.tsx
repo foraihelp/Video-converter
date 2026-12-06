@@ -109,6 +109,11 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
     if (!readStored(DIR_KEY)) void window.api.downloader.getDefaultDir().then(setOutputDir)
   }, [])
 
+  // The model is shared with the Spatial tab, which may have downloaded it since this was last shown.
+  useEffect(() => {
+    if (!hidden) void window.api.karaoke.getStatus().then(setModel)
+  }, [hidden])
+
   useEffect(() => {
     const offSetup = window.api.karaoke.onSetupProgress((event) => setSetup((s) => ({ ...s, event })))
     const offProgress = window.api.karaoke.onProgress((p) => {

@@ -7,6 +7,7 @@ import { appFetch, downloadVerified } from './fetchVerified'
 import { getFfmpegPath, getFfprobePath } from './ffmpegPaths'
 import {
   Canceled,
+  claimSeparator,
   decodeStereo,
   loudnessOverTime,
   releaseModel,
@@ -38,7 +39,7 @@ const execFileAsync = promisify(execFile)
 
 // The separation model is Demucs (htdemucs, MIT licence, by Meta) converted to ONNX. It is pinned
 // to one commit and one hash, so what gets downloaded can't change underneath the app.
-const MODEL = {
+export const MODEL = {
   url: 'https://huggingface.co/adowu/htdemucs-onnx/resolve/e6b688a9a9f977e2efaba79d0f18b9b0cfc606ea/htdemucs_fp16weights.onnx',
   sha256: 'd05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a',
   file: 'htdemucs_fp16.onnx',
@@ -48,9 +49,9 @@ const MODEL = {
 /** Longer songs would need more memory than is safe to ask for. */
 const MAX_SONG_SEC = 12 * 60
 
-const modelPath = (): string => join(app.getPath('userData'), 'karaoke', MODEL.file)
+export const modelPath = (): string => join(app.getPath('userData'), 'karaoke', MODEL.file)
 
-interface Job {
+export interface Job {
   canceled: boolean
   child?: ChildProcess
 }
@@ -59,7 +60,7 @@ const jobs = new Map<string, Job>()
 // ---- the song -------------------------------------------------------------------------------------
 
 interface FfprobeJson {
-  streams?: Array<{ codec_type?: string; width?: number; disposition?: { attached_pic?: number } }>
+  streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; disposition?: { attached_pic?: number } }>
   format?: { duration?: string; tags?: Record<string, string> }
 }
 
@@ -72,11 +73,13 @@ export async function inspectSong(filePath: string): Promise<KaraokeSongInfo> {
   const data = JSON.parse(stdout) as FfprobeJson
   if (!data.streams?.some((s) => s.codec_type === 'audio')) throw new Error('That file has no audio.')
   const tags = Object.fromEntries(Object.entries(data.format?.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+  const picture = data.streams?.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic && (s.width ?? 0) > 0)
   return {
     durationSec: parseFloat(data.format?.duration ?? '0') || 0,
     title: tags.title?.trim() || undefined,
     artist: (tags.artist ?? tags.album_artist)?.trim() || undefined,
-    hasVideo: !!data.streams?.some((s) => s.codec_type === 'video' && !s.disposition?.attached_pic && (s.width ?? 0) > 0)
+    hasVideo: !!picture,
+    videoCodec: picture?.codec_name
   }
 }
 
@@ -167,7 +170,7 @@ export async function findLyrics(title: string, artist: string, durationSec: num
 
 // ---- ffmpeg -------------------------------------------------------------------------------------------
 
-function runFfmpeg(
+export function runFfmpeg(
   args: string[],
   job: Job,
   options: { durationSec?: number; onFraction?: (f: number) => void; cwd?: string }
@@ -221,7 +224,7 @@ function encodeAudio(rawPath: string, outPath: string, format: InstrumentalForma
 
 // ---- names and fonts ------------------------------------------------------------------------------------
 
-function safeName(name: string): string {
+export function safeName(name: string, fallback = 'Karaoke'): string {
   const cleaned = name
     // eslint-disable-next-line no-control-regex
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
@@ -229,10 +232,10 @@ function safeName(name: string): string {
     .replace(/[. ]+$/g, '')
     .trim()
     .slice(0, 120)
-  return cleaned || 'Karaoke'
+  return cleaned || fallback
 }
 
-function uniquePath(dir: string, base: string, ext: string): string {
+export function uniquePath(dir: string, base: string, ext: string): string {
   let path = join(dir, `${base}.${ext}`)
   for (let n = 2; existsSync(path); n++) path = join(dir, `${base} (${n}).${ext}`)
   return path
@@ -283,13 +286,15 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
   const invalid = validate(req)
   if (invalid) return { id: req.id, success: false, error: invalid }
   if (!existsSync(modelPath())) return { id: req.id, success: false, error: 'The karaoke model isn’t set up yet.' }
+  const giveBack = claimSeparator()
+  if (!giveBack) return { id: req.id, success: false, error: 'Another song is being processed. Wait for it to finish, then try again.' }
 
   const progress = (stage: KaraokeProgress['stage'], percent: number): void =>
     send('karaoke:progress', { id: req.id, stage, percent: Math.round(Math.min(100, percent)) } satisfies KaraokeProgress)
 
   const tmp = join(app.getPath('temp'), `vc-karaoke-${req.id.replace(/[^\w-]/g, '')}`)
-  mkdirSync(tmp, { recursive: true })
   try {
+    mkdirSync(tmp, { recursive: true })
     const song = await inspectSong(req.inputPath)
     if (song.durationSec > MAX_SONG_SEC) {
       return { id: req.id, success: false, error: `That song is longer than ${MAX_SONG_SEC / 60} minutes, which is more than karaoke making can take.` }
@@ -435,12 +440,13 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
   } finally {
     rmSync(tmp, { recursive: true, force: true })
     await releaseModel()
+    giveBack()
   }
 }
 
 // ---- wiring ----------------------------------------------------------------------------------------------------
 
-const SONG_EXTENSIONS = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'aiff', 'mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v']
+export const SONG_EXTENSIONS = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'aiff', 'mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v']
 
 export function setupKaraoke(getWindow: () => BrowserWindow | null): void {
   const send: Send = (channel, payload) => {

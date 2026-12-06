@@ -455,6 +455,8 @@ export interface KaraokeSongInfo {
   title?: string
   artist?: string
   hasVideo: boolean
+  /** The picture's codec (for example h264), when there is a picture. */
+  videoCodec?: string
 }
 
 export interface KaraokeRequest {
@@ -499,3 +501,50 @@ export interface KaraokeDone {
 export type LyricsLookup =
   | { ok: true; text: string; synced: boolean; title: string; artist: string }
   | { ok: false; error: string }
+
+// ---- spatial audio ---------------------------------------------------------------------------------
+
+export type SpatialStyle = 'stage' | 'immersive' | 'around'
+
+/** Files for ordinary headphones: a 3D ("binaural") stereo mix. */
+export type HeadphoneFormat = 'wav' | 'flac' | 'mp3' | 'm4a'
+
+/** Files for a home-cinema system or soundbar: a 5.1 surround mix. Dolby and DTS formats here are not Atmos or DTS:X. */
+export type SurroundFormat = 'eac3' | 'ac3' | 'dts' | 'flac' | 'wav'
+
+/** The file type for a video with the new sound. Automatic picks MP4 when everything fits in it, otherwise MKV. */
+export type SpatialVideoContainer = 'auto' | 'mkv' | 'mp4'
+
+export interface SpatialRequest {
+  id: string
+  inputPath: string
+  outputDir: string
+  title: string
+  artist: string
+  style: SpatialStyle
+  makeHeadphone: boolean
+  headphoneFormat: HeadphoneFormat
+  makeSurround: boolean
+  surroundFormat: SurroundFormat
+  /** Keep the sound as audio files (always the case for a song with no picture). */
+  saveAudioFiles: boolean
+  /** Also save the picture with the new sound, as one video file. Needs a file that has a picture. */
+  makeVideo: boolean
+  videoContainer: SpatialVideoContainer
+}
+
+export interface SpatialProgress {
+  id: string
+  stage: 'decoding' | 'separating' | 'placing' | 'saving'
+  /** 0-100 across the whole job. */
+  percent: number
+}
+
+export interface SpatialDone {
+  id: string
+  success: boolean
+  error?: string
+  headphone?: string
+  surround?: string
+  video?: string
+}

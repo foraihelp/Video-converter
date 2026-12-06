@@ -1002,6 +1002,36 @@ body {
   border-color: #ff5a6e;
 }
 
+/* ---------- Spatial audio ---------- */
+
+.sp-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.sp-style {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  text-align: left;
+  line-height: 1.4;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border);
+}
+
+.sp-style span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted, var(--text));
+}
+
+.sp-style.active {
+  border-color: var(--accent-b);
+}
+
 /* ---------- Player / trim dialog ---------- */
 
 .pm-backdrop {

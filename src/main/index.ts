@@ -9,6 +9,7 @@ import { getContainerDefinition } from './codecs'
 import { createPreviewProxy, registerPreviewFile, startPreviewServer, stopPreview } from './preview'
 import { setupDownloader } from './ytdlp'
 import { setupKaraoke } from './karaoke'
+import { setupSpatial } from './spatial'
 import { probeOverlayImage, renderEffectsPreview, stopEffectsPreview } from './compose'
 import type {
   EffectsPreviewRequest,
@@ -192,6 +193,7 @@ app.whenReady().then(async () => {
   await startPreviewServer()
   setupDownloader(() => BrowserWindow.getAllWindows()[0] ?? null)
   setupKaraoke(() => BrowserWindow.getAllWindows()[0] ?? null)
+  setupSpatial(() => BrowserWindow.getAllWindows()[0] ?? null)
   createWindow()
 
   app.on('activate', () => {
