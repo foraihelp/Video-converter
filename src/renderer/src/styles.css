@@ -874,6 +874,106 @@ body {
   color: var(--text-faint);
 }
 
+/* ---------- Karaoke ---------- */
+
+.kk-heading {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kk-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.kk-wrap {
+  flex-wrap: wrap;
+}
+
+.kk-song.kk-drop {
+  border-color: var(--accent-b);
+}
+
+.kk-fine {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.kk-lyrics {
+  min-height: 150px;
+  max-height: 320px;
+  padding: 10px 12px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.kk-lyrics:focus {
+  border-color: var(--accent-b);
+}
+
+.kk-offset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kk-offset input {
+  width: 72px;
+}
+
+.kk-video {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+
+.kk-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kk-theme {
+  min-width: 92px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  border: 2px solid transparent;
+}
+
+.kk-theme.kk-plain {
+  background: var(--panel);
+  text-shadow: none;
+  border-color: var(--border);
+}
+
+.kk-theme.active {
+  border-color: #fff;
+}
+
+.kk-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kk-failed {
+  border-color: #ff5a6e;
+}
+
 /* ---------- Player / trim dialog ---------- */
 
 .pm-backdrop {

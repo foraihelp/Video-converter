@@ -1,6 +1,5 @@
 import { app, ipcMain, shell, type BrowserWindow } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   chmodSync,
   createReadStream,
@@ -14,9 +13,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import { getFfmpegPath } from './ffmpegPaths'
+import { appFetch, downloadVerified } from './fetchVerified'
 import {
   buildDownloadArgs,
   buildInfoArgs,
@@ -126,56 +124,8 @@ function childEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
 }
 
-function sha256OfFile(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    createReadStream(path)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')))
-  })
-}
-
-async function downloadVerified(
-  url: string,
-  dest: string,
-  expectedSha256: string,
-  onPercent?: (percent: number) => void
-): Promise<void> {
-  const res = await fetch(url, { redirect: 'follow' })
-  if (!res.ok || !res.body) throw new Error(`Download failed (HTTP ${res.status}).`)
-
-  const total = Number(res.headers.get('content-length') ?? 0)
-  const partial = `${dest}.download`
-  let received = 0
-
-  // Each chunk is copied: under Electron's Node the fetch stream can reuse its buffers before the
-  // file write has finished, which silently corrupts the download.
-  const counter = new Transform({
-    transform(chunk: Uint8Array, _encoding, callback) {
-      const copy = Buffer.from(chunk)
-      received += copy.length
-      if (total > 0) onPercent?.((received / total) * 100)
-      callback(null, copy)
-    }
-  })
-  const source = Readable.fromWeb(res.body as import('node:stream/web').ReadableStream)
-  try {
-    await pipeline(source, counter, createWriteStream(partial))
-    // Verify the file that will actually be executed, not the bytes that streamed past.
-    if ((await sha256OfFile(partial)) !== expectedSha256.toLowerCase()) {
-      throw new Error('The downloaded file failed its integrity check and was discarded.')
-    }
-    renameSync(partial, dest)
-    if (!IS_WIN) chmodSync(dest, 0o755)
-  } catch (err) {
-    rmSync(partial, { force: true })
-    throw err
-  }
-}
-
 async function fetchYtDlpChecksum(asset: string): Promise<string> {
-  const res = await fetch(`${YTDLP_RELEASE}/SHA2-256SUMS`, { redirect: 'follow' })
+  const res = await appFetch(`${YTDLP_RELEASE}/SHA2-256SUMS`, { redirect: 'follow' })
   if (!res.ok) throw new Error(`Couldn't fetch yt-dlp checksums (HTTP ${res.status}).`)
   const match = (await res.text())
     .split('\n')
@@ -221,7 +171,7 @@ function ensureTools(emit: (e: DownloaderSetupEvent) => void): Promise<string> {
     const qjs = QJS_ASSETS[PLATFORM_KEY]
     if (qjs && !existsSync(qjsPath())) {
       emit({ step: 'Downloading JavaScript engine…', percent: 0 })
-      await downloadVerified(`${QJS_RELEASE}/${qjs.asset}`, qjsPath(), qjs.sha256, (percent) =>
+      await downloadVerified(`${QJS_RELEASE}/${qjs.asset}`, qjsPath(), qjs.sha256, { executable: true }, (percent) =>
         emit({ step: 'Downloading JavaScript engine…', percent })
       )
     }
@@ -229,7 +179,7 @@ function ensureTools(emit: (e: DownloaderSetupEvent) => void): Promise<string> {
     if (!existsSync(ytdlpPath())) {
       emit({ step: 'Downloading yt-dlp…', percent: 0 })
       const sha = await fetchYtDlpChecksum(asset)
-      await downloadVerified(`${YTDLP_RELEASE}/${asset}`, ytdlpPath(), sha, (percent) =>
+      await downloadVerified(`${YTDLP_RELEASE}/${asset}`, ytdlpPath(), sha, { executable: true }, (percent) =>
         emit({ step: 'Downloading yt-dlp…', percent })
       )
       writeFileSync(updateStampPath(), String(Date.now()))
@@ -250,7 +200,7 @@ function ensureTools(emit: (e: DownloaderSetupEvent) => void): Promise<string> {
 async function fetchThumbnail(url: string | undefined): Promise<string | undefined> {
   if (!url || !/^https:\/\//i.test(url)) return undefined
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) })
+    const res = await appFetch(url, { signal: AbortSignal.timeout(8_000) })
     const type = res.headers.get('content-type') ?? ''
     if (!res.ok || !type.startsWith('image/')) return undefined
     const bytes = Buffer.from(await res.arrayBuffer())

@@ -40,6 +40,18 @@ The **Download** tab saves videos and music from YouTube, Vimeo, SoundCloud and 
 
 Limits: copy-protected (DRM) videos, private videos and anything that needs a login can't be downloaded; Vimeo links of the form `vimeo.com/<id>` are rewritten to the player link, which Vimeo doesn't gate. Only download what you own or have permission to save; downloading can breach a site's terms of service.
 
+## Karaoke maker
+
+The **Karaoke** tab turns any song (an audio file, or a video such as one saved from the Download tab) into a karaoke track and a karaoke video.
+
+1. **Song** – choose or drop a file. Title and artist are filled in from its tags.
+2. **Lyrics** – paste them, open a `.lrc`, `.srt`, `.vtt` or `.txt` file, or press **Find lyrics online**, which looks the song up on [LRCLIB](https://lrclib.net) (only the title, artist and length are sent). Lyrics with timing (`.lrc`, including word-by-word timing) are used exactly; plain lyrics are timed automatically from where the singer actually sings, which is a good guess but approximate. **Shift lyrics** nudges timed lyrics earlier or later.
+3. **What to make** – a **karaoke video** (MP4, 720p or 1080p: two rows of lyrics that take turns, words that fill with colour as they are sung, a title card, and a 3-2-1 before long instrumental breaks; on a colour theme, your own picture, or the song's own video dimmed behind the words, with the original singer optionally left in quietly as a guide), a **music-only track** and/or a **singer-only track** (WAV, MP3 320 kbps or FLAC).
+
+The singer is removed with Demucs (htdemucs, by Meta, MIT licence) running on your computer through ONNX Runtime. The first time, the app downloads the model (158 MB, pinned to one version and checked against its SHA-256); after that nothing leaves your machine except the optional lyrics search. A 4-minute song takes about a minute on a fast desktop CPU (measured on a 24-thread machine) and a few minutes on a laptop. Songs are limited to 12 minutes.
+
+Limits: the result is as good as the AI separation. Clean studio recordings come out best, and faint traces of the voice or of reverb can remain. Lyrics are drawn with the Segoe UI font on Windows, so scripts it lacks may show missing characters. Lyrics are copyrighted; use them for your own karaoke.
+
 ## Supported output containers
 
 `.mov`, `.mkv`, `.mp4`, `.avi`, `.ts`, `.m2ts`, `.webm`

@@ -14,7 +14,13 @@ import type {
   ProgressPayload,
   StartJobRequest,
   UpdateStatus,
-  LinkInfo
+  LinkInfo,
+  KaraokeDone,
+  KaraokeModelStatus,
+  KaraokeProgress,
+  KaraokeRequest,
+  KaraokeSongInfo,
+  LyricsLookup
 } from '../shared/types'
 
 type Listener<T> = (payload: T) => void
@@ -83,6 +89,25 @@ const api = {
     onSetupProgress: (cb: Listener<DownloaderSetupEvent>) => subscribe('dl:setup-progress', cb),
     onProgress: (cb: Listener<DownloadProgress>) => subscribe('dl:progress', cb),
     onDone: (cb: Listener<DownloadDone>) => subscribe('dl:done', cb)
+  },
+  karaoke: {
+    getStatus: (): Promise<KaraokeModelStatus> => ipcRenderer.invoke('karaoke:status'),
+    setup: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('karaoke:setup'),
+    onSetupProgress: (cb: Listener<DownloaderSetupEvent>) => subscribe('karaoke:setup-progress', cb),
+    chooseSong: (): Promise<string | null> => ipcRenderer.invoke('karaoke:chooseSong'),
+    inspect: (
+      filePath: string
+    ): Promise<{ ok: true; info: KaraokeSongInfo } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('karaoke:inspect', filePath),
+    openLyrics: (): Promise<
+      { ok: true; text: string; name: string } | { ok: false; error: string } | null
+    > => ipcRenderer.invoke('karaoke:openLyrics'),
+    findLyrics: (query: { title: string; artist: string; durationSec: number }): Promise<LyricsLookup> =>
+      ipcRenderer.invoke('karaoke:findLyrics', query),
+    start: (request: KaraokeRequest): Promise<void> => ipcRenderer.invoke('karaoke:start', request),
+    cancel: (id: string): Promise<void> => ipcRenderer.invoke('karaoke:cancel', id),
+    onProgress: (cb: Listener<KaraokeProgress>) => subscribe('karaoke:progress', cb),
+    onDone: (cb: Listener<KaraokeDone>) => subscribe('karaoke:done', cb)
   },
   registerPreview: (filePath: string): Promise<string> =>
     ipcRenderer.invoke('preview:register', filePath),

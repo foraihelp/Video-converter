@@ -385,3 +385,73 @@ export type UpdateStatus =
   | { state: 'downloading'; percent: number }
   | { state: 'downloaded'; version: string }
   | { state: 'error'; message: string }
+
+// ---- karaoke ------------------------------------------------------------------------------------
+
+export type KaraokeTheme = 'midnight' | 'sunset' | 'ocean' | 'forest' | 'neon'
+
+export type KaraokeBackground =
+  | { kind: 'theme' }
+  /** A picture of the user's choice, dimmed behind the words. */
+  | { kind: 'image'; path: string }
+  /** The song file's own picture (when it is a video), dimmed behind the words. */
+  | { kind: 'video' }
+
+export type InstrumentalFormat = 'wav' | 'mp3' | 'flac'
+
+export interface KaraokeModelStatus {
+  ready: boolean
+  /** Download size of the separation model, for the setup card. */
+  sizeMb: number
+}
+
+/** What the app learned about a song file before the user picks options. */
+export interface KaraokeSongInfo {
+  durationSec: number
+  title?: string
+  artist?: string
+  hasVideo: boolean
+}
+
+export interface KaraokeRequest {
+  id: string
+  inputPath: string
+  outputDir: string
+  title: string
+  artist: string
+  /** Raw lyrics text exactly as pasted or loaded: LRC, SRT/VTT, or plain lines. */
+  lyrics: string
+  /** Moves every lyric this many seconds later (negative = earlier). */
+  lyricsOffsetSec: number
+  theme: KaraokeTheme
+  background: KaraokeBackground
+  /** Original singer left in under the music, 0 (silent) to 100. */
+  guideVolume: number
+  resolution: 720 | 1080
+  makeVideo: boolean
+  makeInstrumental: boolean
+  instrumentalFormat: InstrumentalFormat
+  makeVocals: boolean
+}
+
+export interface KaraokeProgress {
+  id: string
+  stage: 'decoding' | 'separating' | 'timing' | 'rendering' | 'saving'
+  /** 0-100 across the whole job. */
+  percent: number
+}
+
+export interface KaraokeDone {
+  id: string
+  success: boolean
+  error?: string
+  video?: string
+  instrumental?: string
+  vocals?: string
+  /** How the lyrics were timed, so the user knows how much to trust the result. */
+  timing?: 'synced' | 'auto' | 'none'
+}
+
+export type LyricsLookup =
+  | { ok: true; text: string; synced: boolean; title: string; artist: string }
+  | { ok: false; error: string }

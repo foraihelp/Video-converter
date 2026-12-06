@@ -24,6 +24,7 @@ import {
 interface Props {
   hidden: boolean
   onSendToConverter: (paths: string[]) => void
+  onSendToKaraoke: (path: string) => void
 }
 
 type ItemStatus = 'queued' | 'downloading' | 'processing' | 'done' | 'error' | 'canceled'
@@ -136,7 +137,7 @@ function statusText(item: DownloadItem): string {
   }
 }
 
-function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
+function Downloader({ hidden, onSendToConverter, onSendToKaraoke }: Props): React.JSX.Element {
   const [tool, setTool] = useState<DownloaderStatus | null>(null)
   const [setup, setSetup] = useState<{ running: boolean; event?: DownloaderSetupEvent; error?: string }>({
     running: false
@@ -684,6 +685,7 @@ function Downloader({ hidden, onSendToConverter }: Props): React.JSX.Element {
                       Show in folder
                     </button>
                     <button onClick={() => onSendToConverter([item.filePath!])}>Convert / trim…</button>
+                    <button onClick={() => onSendToKaraoke(item.filePath!)}>Make karaoke…</button>
                   </>
                 )}
                 {item.status !== 'queued' && !isActive(item.status) && (

@@ -4,6 +4,7 @@ import { getCodecDefinition } from '../../shared/codecDefinitions'
 import { DEFAULT_EFFECTS, hasActiveEffects, validateEffects } from '../../shared/compose'
 import OptionsPanel from './components/OptionsPanel'
 import Downloader from './components/Downloader'
+import Karaoke from './components/Karaoke'
 import EffectsDialog from './components/EffectsDialog'
 import PlayerModal from './components/PlayerModal'
 import QueueTable from './components/QueueTable'
@@ -25,7 +26,8 @@ function App(): React.JSX.Element {
   const [playerJobId, setPlayerJobId] = useState<string | null>(null)
   const [effectsOpen, setEffectsOpen] = useState(false)
   const [effectsJobId, setEffectsJobId] = useState<string | null>(null)
-  const [view, setView] = useState<'convert' | 'download'>('convert')
+  const [view, setView] = useState<'convert' | 'download' | 'karaoke'>('convert')
+  const [karaokeSong, setKaraokeSong] = useState<{ path: string; nonce: number } | undefined>()
 
   const [options, setOptions] = useState<ConvertOptions>({
     processingMode: 'reencode',
@@ -288,6 +290,12 @@ function App(): React.JSX.Element {
           >
             Download
           </button>
+          <button
+            className={`tab ${view === 'karaoke' ? 'active' : ''}`}
+            onClick={() => setView('karaoke')}
+          >
+            Karaoke
+          </button>
         </nav>
         <div className="header-spacer" />
         <UpdateIndicator
@@ -303,7 +311,13 @@ function App(): React.JSX.Element {
           void addFiles(paths)
           setView('convert')
         }}
+        onSendToKaraoke={(path) => {
+          setKaraokeSong({ path, nonce: Date.now() })
+          setView('karaoke')
+        }}
       />
+
+      <Karaoke hidden={view !== 'karaoke'} incomingSong={karaokeSong} />
 
       <div className={`layout ${view !== 'convert' ? 'view-hidden' : ''}`}>
         <div className="left-column">
