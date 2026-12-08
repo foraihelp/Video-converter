@@ -272,7 +272,7 @@ export const AUDIO_CODECS: AudioCodecDefinition[] = [
     label: 'MP3',
     hasBitrate: true,
     defaultBitrateKbps: 320,
-    containers: ['mkv', 'mp4', 'avi', 'ts', 'm2ts']
+    containers: ['mkv', 'mp4', 'avi', 'ts', 'm2ts', 'mp3']
   },
   {
     id: 'flac',
@@ -304,8 +304,8 @@ export const AUDIO_CODECS: AudioCodecDefinition[] = [
     description: "Uses ffmpeg's experimental DTS encoder."
   },
   { id: 'wma', label: 'WMA', hasBitrate: true, defaultBitrateKbps: 192, containers: ['mkv', 'avi'] },
-  { id: 'pcm_s16le', label: 'Uncompressed PCM 16-bit', hasBitrate: false, containers: ['mov', 'mkv', 'avi'] },
-  { id: 'pcm_s24le', label: 'Uncompressed PCM 24-bit', hasBitrate: false, containers: ['mov', 'mkv', 'avi'] },
+  { id: 'pcm_s16le', label: 'Uncompressed PCM 16-bit', hasBitrate: false, containers: ['mov', 'mkv', 'avi', 'wav'] },
+  { id: 'pcm_s24le', label: 'Uncompressed PCM 24-bit', hasBitrate: false, containers: ['mov', 'mkv', 'avi', 'wav'] },
   { id: 'none', label: 'No audio', hasBitrate: false, containers: ALL_CONTAINERS }
 ]
 
@@ -316,8 +316,15 @@ export const CONTAINERS: ContainerDefinition[] = [
   { id: 'avi', label: 'AVI (.avi)', extension: 'avi', muxer: 'avi' },
   { id: 'ts', label: 'MPEG Transport Stream (.ts)', extension: 'ts', muxer: 'mpegts' },
   { id: 'm2ts', label: 'Blu-ray / M2TS (.m2ts)', extension: 'm2ts', muxer: 'mpegts' },
-  { id: 'webm', label: 'WebM (.webm)', extension: 'webm', muxer: 'webm' }
+  { id: 'webm', label: 'WebM (.webm)', extension: 'webm', muxer: 'webm' },
+  { id: 'mp3', label: 'MP3 – sound only (.mp3)', extension: 'mp3', muxer: 'mp3' },
+  { id: 'wav', label: 'WAV – sound only (.wav)', extension: 'wav', muxer: 'wav' }
 ]
+
+/** Outputs that hold sound only: no picture, so none of the video settings apply. */
+export function isAudioContainer(id: OutputContainer): boolean {
+  return id === 'mp3' || id === 'wav'
+}
 
 export function getCodecDefinition(id: CodecId): CodecDefinition {
   const def = CODECS.find((c) => c.id === id)

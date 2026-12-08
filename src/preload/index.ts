@@ -61,7 +61,8 @@ const api = {
     container: OutputContainer
   ): Promise<string> =>
     ipcRenderer.invoke('convert:renameOutput', currentOutputPath, newBaseName, container),
-  startConversion: (request: StartJobRequest): Promise<void> =>
+  /** Resolves with the path actually written, which is numbered when the wanted name was taken. */
+  startConversion: (request: StartJobRequest): Promise<{ outputPath: string }> =>
     ipcRenderer.invoke('convert:start', request),
   cancelConversion: (jobId: string): Promise<void> => ipcRenderer.invoke('convert:cancel', jobId),
   onProgress: (callback: (payload: ProgressPayload) => void): (() => void) => {

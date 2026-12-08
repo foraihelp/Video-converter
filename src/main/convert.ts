@@ -4,6 +4,8 @@ import { buildConvertArgs } from './codecs'
 import { prepareCompose } from './compose'
 import { resolveCompress } from '../shared/compress'
 import { probeFile } from './probe'
+import { isAudioContainer } from '../shared/codecDefinitions'
+import { isValidFps, MAX_FPS, MIN_FPS } from '../shared/fps'
 import { trimmedDuration } from '../shared/time'
 import type { ConvertOptions, TrimRange } from '../shared/types'
 
@@ -35,6 +37,18 @@ export async function runConversion(params: ConvertParams): Promise<ConvertRunHa
   const hasAudio = probe?.hasAudio ?? true
   const durationSec = trimmedDuration(trim, probe?.durationSec ?? 0)
 
+  const soundOnly = isAudioContainer(params.options.container)
+  const refuse = (error: string): ConvertRunHandle => {
+    onDone({ success: false, error })
+    return { cancel: () => {} }
+  }
+  if (soundOnly && probe && !probe.hasAudio) return refuse('This file has no sound to save.')
+  if (!soundOnly && probe && !probe.hasVideo) {
+    return refuse('This file has only sound. Set Processing to Convert and choose MP3 or WAV as the container.')
+  }
+  const { fps } = params.options
+  if (!soundOnly && fps !== undefined && !isValidFps(fps)) return refuse(`The frame rate must be between ${MIN_FPS} and ${MAX_FPS}.`)
+
   // Compress is worked out per file (its length decides the bitrate for a target size), then runs
   // as an ordinary re-encode.
   let options = params.options
@@ -47,7 +61,8 @@ export async function runConversion(params: ConvertParams): Promise<ConvertRunHa
     options = resolved.options
   }
 
-  const prepared = prepareCompose(options, probe)
+  // Effects change the picture, so a sound-only result has none.
+  const prepared = soundOnly ? { plan: null } : prepareCompose(options, probe)
   if ('error' in prepared) {
     onDone({ success: false, error: prepared.error })
     return { cancel: () => {} }

@@ -7,6 +7,8 @@ import Downloader from './components/Downloader'
 import Karaoke from './components/Karaoke'
 import Spatial from './components/Spatial'
 import { DEFAULT_COMPRESS } from '../../shared/compress'
+import { isAudioContainer } from '../../shared/codecDefinitions'
+import { isValidFps, MAX_FPS, MIN_FPS } from '../../shared/fps'
 import EffectsDialog from './components/EffectsDialog'
 import PlayerModal from './components/PlayerModal'
 import QueueTable from './components/QueueTable'
@@ -105,7 +107,7 @@ function App(): React.JSX.Element {
     void Promise.all(
       toUpdate.map(async (job) => {
         const currentBase =
-          job.outputPath.split(/[\\/]/).pop()?.replace(/\.(mov|mkv|mp4|avi|ts|m2ts|webm)$/i, '') ?? ''
+          job.outputPath.split(/[\\/]/).pop()?.replace(/\.(mov|mkv|mp4|avi|ts|m2ts|webm|mp3|wav)$/i, '') ?? ''
         const outputPath = await window.api.renameOutput(job.outputPath, currentBase, container)
         return { id: job.id, outputPath }
       })
@@ -226,13 +228,15 @@ function App(): React.JSX.Element {
         includeAlpha: options.includeAlpha && codecDef.supportsAlpha
       }
 
-      await window.api.startConversion({
+      const started = await window.api.startConversion({
         jobId: job.id,
         inputPath: job.inputPath,
         outputPath: job.outputPath,
         options: jobOptions,
         trim: job.trim
       })
+      // Show the name the file really got.
+      setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, outputPath: started.outputPath } : j)))
 
       // Wait for this job's terminal state before starting the next one.
       await new Promise<void>((resolve) => {
@@ -255,8 +259,13 @@ function App(): React.JSX.Element {
   const pendingCount = jobs.filter((j) => j.status === 'pending' || j.status === 'error').length
   const playerJob = jobs.find((j) => j.id === playerJobId) ?? null
   // Effects are checked against every queued video's real size, not just the settings in isolation.
+  const soundOnly = isAudioContainer(options.container)
+  const fpsError =
+    !soundOnly && options.processingMode !== 'copy' && options.fps !== undefined && !isValidFps(options.fps)
+      ? `The frame rate must be between ${MIN_FPS} and ${MAX_FPS}.`
+      : undefined
   const effectsError = ((): string | undefined => {
-    if (options.processingMode === 'copy') return undefined
+    if (options.processingMode === 'copy' || soundOnly) return undefined
     const waiting = jobs.filter((j) => j.status !== 'done' && j.status !== 'running')
     // The shared effects only matter while some waiting file (or none yet) still uses them.
     if (hasActiveEffects(options.effects) && (waiting.length === 0 || waiting.some((j) => !j.effects))) {
@@ -357,7 +366,7 @@ function App(): React.JSX.Element {
                 <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
               </svg>
             </div>
-            <p>Drag &amp; drop video files here</p>
+            <p>Drag &amp; drop video or audio files here</p>
             <p className="dropzone-hint">or click below to browse your files</p>
             <button onClick={handleAddFilesClick}>Add Files&hellip;</button>
           </div>
@@ -400,16 +409,18 @@ function App(): React.JSX.Element {
             onEditEffects={setEffectsJobId}
             onClearEffects={(id) => handleJobEffectsChange(id, undefined)}
             effectsUnavailable={
-              options.processingMode === 'copy'
-                ? 'Effects need the video to be re-encoded. Switch Processing to Convert.'
-                : undefined
+              soundOnly
+                ? 'Effects change the picture, and the output has sound only.'
+                : options.processingMode === 'copy'
+                  ? 'Effects need the video to be re-encoded. Switch Processing to Convert.'
+                  : undefined
             }
           />
 
           <div className="actions-row">
             <button
               className="primary"
-              disabled={pendingCount === 0 || isRunning || !!effectsError}
+              disabled={pendingCount === 0 || isRunning || !!effectsError || !!fpsError}
               onClick={() => void runQueue()}
             >
               <svg

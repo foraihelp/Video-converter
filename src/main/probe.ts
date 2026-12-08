@@ -26,6 +26,7 @@ interface FfprobeStream {
   width?: number
   height?: number
   tags?: { rotate?: string }
+  disposition?: { attached_pic?: number }
   side_data_list?: Array<{ side_data_type?: string; rotation?: number }>
 }
 
@@ -74,7 +75,8 @@ export async function probeFile(filePath: string): Promise<ProbeResult> {
   ])
 
   const data = JSON.parse(stdout) as FfprobeOutput
-  const videoStream = data.streams.find((s) => s.codec_type === 'video')
+  // A song's cover art is stored as a "video" stream, but it is not a picture to convert.
+  const videoStream = data.streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
   const audioStream = data.streams.find((s) => s.codec_type === 'audio')
 
   // ffmpeg rotates phone-style clips automatically, so every filter sees the rotated picture.
@@ -82,6 +84,7 @@ export async function probeFile(filePath: string): Promise<ProbeResult> {
 
   return {
     durationSec: parseFloat(data.format.duration ?? '0') || 0,
+    hasVideo: !!videoStream,
     hasAudio: !!audioStream,
     hasAlpha: !!videoStream?.pix_fmt && ALPHA_PIXEL_FORMATS.has(videoStream.pix_fmt),
     width: turned ? videoStream?.height : videoStream?.width,

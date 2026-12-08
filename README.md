@@ -29,6 +29,14 @@ Chromium can't decode ProRes, DNxHR, MPEG-2, WMV, DivX, AC-3 and similar, so for
 
 Effects need re-encoding, so they are ignored in Fast copy mode. Settings that can't work for a queued file (for example a size above 8192) are explained in the panel and Convert stays disabled until they are fixed. Legacy DNxHD only allows a few fixed frame sizes; use a DNxHR profile with effects.
 
+## Sound only (MP3, WAV) and frame rate
+
+In the **Convert** tab, the Container list ends with **MP3 – sound only** and **WAV – sound only**. They save the sound of a video, or convert one audio format to another (MP3, WAV, M4A, FLAC, OGG and more can be added to the queue). MP3 is 96–320 kbps; WAV is 16-bit or 24-bit. Trimming and metadata work as for video; effects and video settings do not apply. A file with several sound tracks gives its first one.
+
+The Convert tab never replaces an existing file. If the name is taken (by an earlier result, by another file in the queue such as `song.mp3` and `song.m4a`, or by the source itself), the new one is numbered, for example `song_converted (2).wav`, and the queue shows that name. A conversion that fails or is canceled removes its half-written file.
+
+**Frame rate (FPS)** (Convert and Compress) keeps the source's rate or changes it: 23.976, 24, 25, 29.97, 30, 50, 59.94, 60, or any value from 1 to 240. Frames are dropped or repeated, so the video keeps its length and speed; raising the rate does not make motion smoother. It needs re-encoding, so it is not offered with Fast copy, and a QuickTime timecode track is not carried over to a new rate.
+
 ## Compress (smaller files)
 
 Set **Output Settings → Processing** to **Compress (smaller file)** to shrink videos without picking codecs yourself.

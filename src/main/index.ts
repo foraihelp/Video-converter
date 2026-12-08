@@ -1,9 +1,10 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
-import { statSync } from 'node:fs'
+import { rmSync, statSync } from 'node:fs'
 import { join, dirname, basename, extname } from 'node:path'
 import { is } from './env'
 import { probeFile } from './probe'
 import { runConversion, type ConvertRunHandle } from './convert'
+import { freeOutputPath } from './outputPath'
 import { setupAutoUpdater } from './updater'
 import { getContainerDefinition } from './codecs'
 import { createPreviewProxy, registerPreviewFile, startPreviewServer, stopPreview } from './preview'
@@ -18,7 +19,7 @@ import type {
   StartJobRequest
 } from '../shared/types'
 
-const KNOWN_EXTENSIONS = /\.(mov|mkv|mp4|avi|ts|m2ts|webm)$/i
+const KNOWN_EXTENSIONS = /\.(mov|mkv|mp4|avi|ts|m2ts|webm|mp3|wav)$/i
 
 const activeJobs = new Map<string, ConvertRunHandle>()
 
@@ -29,6 +30,15 @@ function sanitizeFileBaseName(name: string): string {
     .replace(/\.+$/, '')
     .trim()
   return cleaned.length > 0 ? cleaned : 'output'
+}
+
+/** Removes the half-written result of a job that failed or was canceled. */
+function removePartial(outputPath: string): void {
+  try {
+    rmSync(outputPath, { force: true })
+  } catch {
+    // It stays behind; the next run simply takes the next free name.
+  }
 }
 
 /** How big the source and the result are, for the savings shown in the queue. */
@@ -77,12 +87,12 @@ function createWindow(): void {
 function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle('dialog:openFiles', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Select video files',
+      title: 'Select video or audio files',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {
-          name: 'Video files',
-          extensions: ['mov', 'mp4', 'mxf', 'avi', 'mkv', 'm4v', 'webm', 'wmv', 'mts', 'm2ts', 'ts']
+          name: 'Video and audio files',
+          extensions: ['mov', 'mp4', 'mxf', 'avi', 'mkv', 'm4v', 'webm', 'wmv', 'mts', 'm2ts', 'ts', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff']
         },
         { name: 'All files', extensions: ['*'] }
       ]
@@ -144,7 +154,10 @@ function registerIpcHandlers(mainWindow: BrowserWindow): void {
   )
 
   ipcMain.handle('convert:start', async (_evt, request: StartJobRequest) => {
-    const { jobId, inputPath, outputPath, options, trim } = request
+    const { jobId, inputPath, options, trim } = request
+    // Decided now, when the job starts, so it also sees what earlier jobs in the queue have written.
+    // Nothing exists at this path, so it is safe to remove it again if the job does not finish.
+    const outputPath = freeOutputPath(request.outputPath)
 
     const handle = await runConversion({
       inputPath,
@@ -156,6 +169,7 @@ function registerIpcHandlers(mainWindow: BrowserWindow): void {
       },
       onDone: (result) => {
         activeJobs.delete(jobId)
+        if (!result.success) removePartial(outputPath)
         mainWindow.webContents.send('convert:done', {
           jobId,
           success: result.success,
@@ -166,6 +180,7 @@ function registerIpcHandlers(mainWindow: BrowserWindow): void {
     })
 
     activeJobs.set(jobId, handle)
+    return { outputPath }
   })
 
   ipcMain.handle('convert:cancel', (_evt, jobId: string) => {

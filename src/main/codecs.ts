@@ -1,8 +1,10 @@
 import {
   getCodecDefinition,
   getAudioCodecDefinition,
-  getContainerDefinition
+  getContainerDefinition,
+  isAudioContainer
 } from '../shared/codecDefinitions'
+import { fpsArg } from '../shared/fps'
 import {
   buildComposePlan,
   composeInputArgs,
@@ -253,6 +255,8 @@ export function buildConvertArgs(params: {
   const endSec = trim?.endSec
   const filtered = !copyMode && !!compose?.graph
 
+  if (isAudioContainer(options.container)) return buildAudioOnlyArgs(inputPath, outputPath, options, trim)
+
   return [
     '-y',
     ...(startSec > 0 ? ['-ss', startSec.toFixed(3)] : []),
@@ -265,12 +269,43 @@ export function buildConvertArgs(params: {
     ...(filtered && compose?.graph ? ['-filter_complex', compose.graph] : []),
     ...buildMapAndMetadataArgs(options, hasAudio, filtered),
     ...(copyMode ? ['-c:v', 'copy'] : buildVideoArgs(options)),
+    // A copied picture keeps its own frame rate: changing it needs the video to be re-encoded.
+    ...(!copyMode && options.fps !== undefined ? ['-r', fpsArg(options.fps)] : []),
     ...(hasAudio && audioCodec !== 'none'
       ? buildAudioArgs(audioCodec, options.audioBitrateKbps)
       : ['-an']),
     // Keeps stream-copied cuts starting at zero when the cut point falls between keyframes.
     ...(copyMode ? ['-avoid_negative_ts', 'make_zero'] : []),
     ...(options.tuning?.faststart && options.container === 'mp4' ? ['-movflags', '+faststart'] : []),
+    '-f',
+    getContainerDefinition(options.container).muxer,
+    '-progress',
+    'pipe:1',
+    '-nostats',
+    outputPath
+  ]
+}
+
+/** MP3 or WAV: the first sound track of the source, with no picture. */
+function buildAudioOnlyArgs(inputPath: string, outputPath: string, options: ConvertOptions, trim?: TrimRange): string[] {
+  const startSec = trim?.startSec ?? 0
+  const endSec = trim?.endSec
+  const mp3 = options.container === 'mp3'
+  const codec: AudioCodecId = mp3 ? 'mp3' : options.audioCodec === 'pcm_s24le' ? 'pcm_s24le' : 'pcm_s16le'
+  return [
+    '-y',
+    ...(startSec > 0 ? ['-ss', startSec.toFixed(3)] : []),
+    '-i',
+    inputPath,
+    ...(endSec !== undefined ? ['-t', (endSec - startSec).toFixed(3)] : []),
+    '-map',
+    '0:a:0',
+    '-vn',
+    '-map_metadata',
+    options.preserveMetadata ? '0' : '-1',
+    ...buildAudioArgs(codec, options.audioBitrateKbps),
+    // Older tag version, which Windows and car players read.
+    ...(mp3 ? ['-id3v2_version', '3'] : []),
     '-f',
     getContainerDefinition(options.container).muxer,
     '-progress',
@@ -329,7 +364,8 @@ export function buildMapAndMetadataArgs(
     args.push('-map_metadata', '-1')
   }
 
-  if (options.preserveTimecode && options.container === 'mov') {
+  // A source timecode track counts the source's frames, so it is not carried over to a new frame rate.
+  if (options.preserveTimecode && options.container === 'mov' && (options.processingMode === 'copy' || options.fps === undefined)) {
     // Carries the source QuickTime timecode ("tmcd") data track through untouched.
     // Matroska has no equivalent track type, so this is skipped for .mkv output.
     args.push('-map', '0:d?', '-c:d', 'copy')

@@ -27,7 +27,7 @@ export type CodecId =
   | 'animation_qtrle'
   | 'png'
 
-export type OutputContainer = 'mov' | 'mkv' | 'mp4' | 'avi' | 'ts' | 'm2ts' | 'webm'
+export type OutputContainer = 'mov' | 'mkv' | 'mp4' | 'avi' | 'ts' | 'm2ts' | 'webm' | 'mp3' | 'wav'
 
 export interface CodecDefinition {
   id: CodecId
@@ -229,6 +229,8 @@ export interface ConvertOptions {
   crf?: number
   /** kbps, for bitrate-controlled video codecs. */
   bitrateKbps?: number
+  /** New frame rate for the video. Leave empty to keep the source's. */
+  fps?: number
   /** Used when processingMode is 'compress'. */
   compress?: CompressSettings
   /** Set by the app while preparing a job, never by the user. */
@@ -260,6 +262,8 @@ export interface QueueJob {
 
 export interface ProbeResult {
   durationSec: number
+  /** A real moving picture; an audio file's cover art does not count. */
+  hasVideo: boolean
   hasAudio: boolean
   hasAlpha: boolean
   /** Picture size as displayed: swapped for clips flagged as rotated 90/270 degrees. */
