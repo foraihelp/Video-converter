@@ -25,6 +25,7 @@ import {
   vocalSpans,
   type LyricLine
 } from '../shared/lyrics'
+import { karaokeSoundFilter, validateKaraokeSound } from '../shared/karaokeSound'
 import type {
   InstrumentalFormat,
   KaraokeDone,
@@ -214,9 +215,9 @@ const AUDIO_ENCODERS: Record<InstrumentalFormat, { ext: string; args: string[] }
   flac: { ext: 'flac', args: ['-c:a', 'flac'] }
 }
 
-function encodeAudio(rawPath: string, outPath: string, format: InstrumentalFormat, job: Job, metadata: string[]): Promise<void> {
+function encodeAudio(rawPath: string, outPath: string, format: InstrumentalFormat, job: Job, metadata: string[], filter: string | null = null): Promise<void> {
   return runFfmpeg(
-    ['-y', '-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', rawPath, ...metadata, ...AUDIO_ENCODERS[format].args, outPath],
+    ['-y', '-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', rawPath, ...(filter ? ['-af', filter] : []), ...metadata, ...AUDIO_ENCODERS[format].args, outPath],
     job,
     {}
   )
@@ -273,6 +274,8 @@ function validate(req: KaraokeRequest): string | undefined {
   if (!Number.isFinite(req.guideVolume) || req.guideVolume < 0 || req.guideVolume > 100) return 'The guide volume is out of range.'
   if (!Number.isFinite(req.lyricsOffsetSec) || Math.abs(req.lyricsOffsetSec) > 60) return 'The lyrics shift is out of range.'
   if (!(req.instrumentalFormat in AUDIO_ENCODERS)) return 'Choose a format for the music track.'
+  const soundProblem = validateKaraokeSound(req.music)
+  if (soundProblem) return soundProblem
   if (typeof req.lyrics !== 'string' || req.lyrics.length > 500_000) return 'The lyrics are too long.'
   if (req.background?.kind === 'image') {
     if (!isAbsolute(req.background.path) || !existsSync(req.background.path)) return 'The background picture can’t be found.'
@@ -331,6 +334,8 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
     const artist = req.artist.trim()
     const base = safeName(artist && title ? `${artist} - ${title}` : title || basename(req.inputPath, extname(req.inputPath)))
     const result: KaraokeDone = { id: req.id, success: true, timing: 'none' }
+    const musicGain = req.music.volume / 100
+    const musicFilter = karaokeSoundFilter(req.music)
     const meta = (suffix: string): string[] => [
       '-metadata', `title=${title || base}${suffix}`,
       ...(artist ? ['-metadata', `artist=${artist}`] : [])
@@ -341,9 +346,9 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
       progress('saving', SEP_TO)
       const rawPath = join(tmp, 'track.f32')
       if (req.makeInstrumental) {
-        writeInterleaved(rawPath, stems.instrumental)
+        writeInterleaved(rawPath, stems.instrumental, undefined, musicGain)
         const out = uniquePath(req.outputDir, `${base} (Instrumental)`, AUDIO_ENCODERS[req.instrumentalFormat].ext)
-        await encodeAudio(rawPath, out, req.instrumentalFormat, job, meta(' (Instrumental)'))
+        await encodeAudio(rawPath, out, req.instrumentalFormat, job, meta(' (Instrumental)'), musicFilter)
         result.instrumental = out
       }
       if (req.makeVocals) {
@@ -386,7 +391,7 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
 
       // The music, with the original singer kept in at a low level if asked.
       const guide = req.guideVolume / 100
-      writeInterleaved(join(tmp, 'music.f32'), stems.instrumental, guide > 0 ? { channels: stems.vocals, gain: guide * 0.8 } : undefined)
+      writeInterleaved(join(tmp, 'music.f32'), stems.instrumental, guide > 0 ? { channels: stems.vocals, gain: guide * 0.8 } : undefined, musicGain)
 
       const w = req.resolution === 1080 ? 1920 : 1280
       const h = req.resolution === 1080 ? 1080 : 720
@@ -415,6 +420,7 @@ async function runKaraoke(req: KaraokeRequest, job: Job, send: Send): Promise<Ka
           '-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', 'music.f32',
           '-filter_complex', `[0:v]${picture},format=yuv420p,${subtitleFilter}[v]`,
           '-map', '[v]', '-map', '1:a',
+          ...(musicFilter ? ['-af', musicFilter] : []),
           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
           '-c:a', 'aac', '-b:a', '256k',
           '-t', seconds.toFixed(3),

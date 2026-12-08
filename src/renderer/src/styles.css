@@ -966,6 +966,12 @@ body {
   border-radius: var(--radius-md);
 }
 
+.kk-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px 18px;
+}
+
 .kk-themes {
   display: flex;
   flex-wrap: wrap;

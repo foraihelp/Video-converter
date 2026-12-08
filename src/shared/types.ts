@@ -459,6 +459,17 @@ export interface KaraokeSongInfo {
   videoCodec?: string
 }
 
+/** Adjustments to the background music. */
+export interface KaraokeSound {
+  /** Percent of the music's own loudness. */
+  volume: number
+  /** Decibels added to (or taken from) the low and the high notes. */
+  bass: number
+  treble: number
+  /** Semitones higher (or lower) than the original, at the same speed. */
+  key: number
+}
+
 export interface KaraokeRequest {
   id: string
   inputPath: string
@@ -478,6 +489,8 @@ export interface KaraokeRequest {
   makeInstrumental: boolean
   instrumentalFormat: InstrumentalFormat
   makeVocals: boolean
+  /** Applies to the karaoke video and the music-only track. */
+  music: KaraokeSound
 }
 
 export interface KaraokeProgress {

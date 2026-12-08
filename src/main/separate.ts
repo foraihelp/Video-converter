@@ -242,12 +242,15 @@ export function loudnessOverTime(channels: Stereo, frameSec: number): Float32Arr
 
 /**
  * Writes channels as raw 32-bit floats (left, right, left, right…) for ffmpeg to read, adding
- * `extra` scaled by `extraGain` when a second signal is to be mixed in. Returns the peak level.
+ * `extra` scaled by its gain when a second signal is to be mixed in. A mix that would clip is turned
+ * down as a whole. `baseGain` then changes the loudness of `base` alone; anything it pushes over full
+ * scale is left for a limiter in ffmpeg.
  */
 export function writeInterleaved(
   path: string,
   base: Stereo,
-  extra?: { channels: Stereo; gain: number }
+  extra?: { channels: Stereo; gain: number },
+  baseGain = 1
 ): void {
   const fd = openSync(path, 'w')
   try {
@@ -268,7 +271,7 @@ export function writeInterleaved(
       let o = 0
       for (let i = from; i < to; i++) {
         for (let ch = 0; ch < 2; ch++) {
-          const v = (base[ch][i] + (extra ? extra.channels[ch][i] * extra.gain : 0)) * scale
+          const v = (base[ch][i] * baseGain + (extra ? extra.channels[ch][i] * extra.gain : 0)) * scale
           buf.writeFloatLE(v, o)
           o += 4
         }

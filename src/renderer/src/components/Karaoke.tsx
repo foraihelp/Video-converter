@@ -6,8 +6,10 @@ import type {
   KaraokeModelStatus,
   KaraokeProgress,
   KaraokeSongInfo,
+  KaraokeSound,
   KaraokeTheme
 } from '../../../shared/types'
+import { DEFAULT_KARAOKE_SOUND, describeKey, KARAOKE_SOUND_RANGES } from '../../../shared/karaokeSound'
 import { KARAOKE_THEMES, describeLyrics, parseLyrics } from '../../../shared/lyrics'
 import { formatDuration } from '../../../shared/download'
 
@@ -65,6 +67,13 @@ function titleFromFileName(name: string): string {
     .trim()
 }
 
+const SOUND_LABEL: Record<keyof KaraokeSound, { name: string; show: (v: number) => string; aria: string }> = {
+  volume: { name: 'Music volume', show: (v) => `${v}%`, aria: 'Music volume' },
+  bass: { name: 'Bass', show: (v) => (v === 0 ? 'normal' : `${v > 0 ? '+' : ''}${v} dB`), aria: 'Music bass' },
+  treble: { name: 'Treble', show: (v) => (v === 0 ? 'normal' : `${v > 0 ? '+' : ''}${v} dB`), aria: 'Music treble' },
+  key: { name: 'Key', show: describeKey, aria: 'Music key' }
+}
+
 const cssColor = (ffmpegColor: string): string => `#${ffmpegColor.replace(/^0x/, '')}`
 
 function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
@@ -90,6 +99,7 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
   const [backgroundKind, setBackgroundKind] = useState<'theme' | 'image' | 'video'>('theme')
   const [imagePath, setImagePath] = useState<string | null>(null)
   const [guide, setGuide] = useState(0)
+  const [sound, setSound] = useState<KaraokeSound>(DEFAULT_KARAOKE_SOUND)
   const [resolution, setResolution] = useState<720 | 1080>(1080)
 
   const [makeVideo, setMakeVideo] = useState(true)
@@ -144,6 +154,7 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
     setTitle(probed.info.title ?? titleFromFileName(name))
     setArtist(probed.info.artist ?? '')
     setResult(null)
+    setSound((s) => ({ ...s, key: 0 })) // the right key is different for every song
     setBackgroundKind((kind) => (kind === 'video' && !probed.info.hasVideo ? 'theme' : kind))
   }, [])
 
@@ -247,9 +258,10 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
       makeVideo,
       makeInstrumental,
       instrumentalFormat,
-      makeVocals
+      makeVocals,
+      music: sound
     })
-  }, [song, outputDir, problem, theme, title, artist, lyrics, offset, backgroundKind, imagePath, guide, resolution, makeVideo, makeInstrumental, instrumentalFormat, makeVocals])
+  }, [song, outputDir, problem, theme, title, artist, lyrics, offset, backgroundKind, imagePath, guide, resolution, makeVideo, makeInstrumental, instrumentalFormat, makeVocals, sound])
 
   const rootClass = `dl ${hidden ? 'view-hidden' : ''}`
 
@@ -426,10 +438,6 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
                       <option value={720}>720p (faster)</option>
                     </select>
                   </label>
-                  <label className="dl-field kk-grow">
-                    <span className="dl-label">Original singer, quietly, as a guide: {guide === 0 ? 'off' : `${guide}%`}</span>
-                    <input type="range" min={0} max={60} step={5} value={guide} disabled={busy} aria-label="Guide vocal level" onChange={(e) => setGuide(Number(e.target.value))} />
-                  </label>
                 </div>
               </div>
             )}
@@ -453,6 +461,50 @@ function Karaoke({ hidden, incomingSong }: Props): React.JSX.Element {
                 </select>
               )}
             </div>
+
+            {(makeVideo || makeInstrumental) && (
+              <div className="kk-video">
+                <div className="dl-row">
+                  <span className="dl-label kk-grow">Background music sound</span>
+                  <button
+                    disabled={busy || (guide === 0 && (Object.keys(sound) as (keyof KaraokeSound)[]).every((n) => sound[n] === DEFAULT_KARAOKE_SOUND[n]))}
+                    onClick={() => {
+                      setSound(DEFAULT_KARAOKE_SOUND)
+                      setGuide(0)
+                    }}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="kk-sliders">
+                  {(Object.keys(SOUND_LABEL) as (keyof KaraokeSound)[]).map((name) => (
+                    <label key={name} className="dl-field">
+                      <span className="dl-label">
+                        {SOUND_LABEL[name].name}: {SOUND_LABEL[name].show(sound[name])}
+                      </span>
+                      <input
+                        type="range"
+                        {...KARAOKE_SOUND_RANGES[name]}
+                        value={sound[name]}
+                        disabled={busy}
+                        aria-label={SOUND_LABEL[name].aria}
+                        onChange={(e) => setSound((s) => ({ ...s, [name]: Number(e.target.value) }))}
+                      />
+                    </label>
+                  ))}
+                  {makeVideo && (
+                    <label className="dl-field">
+                      <span className="dl-label">Original singer, quietly, as a guide: {guide === 0 ? 'off' : `${guide}%`}</span>
+                      <input type="range" min={0} max={60} step={5} value={guide} disabled={busy} aria-label="Guide vocal level" onChange={(e) => setGuide(Number(e.target.value))} />
+                    </label>
+                  )}
+                </div>
+                <p className="dl-muted kk-fine">
+                  Volume, bass, treble and key change the karaoke video and the music-only track; the guide singer is only in
+                  the video. Changing the key keeps the speed, so the lyrics stay in time; big changes can sound less natural.
+                </p>
+              </div>
+            )}
 
             <div className="dl-row dl-folder">
               <span className="dl-muted dl-folder-path" title={outputDir ?? ''}>
